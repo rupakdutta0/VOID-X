@@ -8,12 +8,12 @@
 
 | Option | Direct Download Link | Notes |
 | --- | --- | --- |
-| **GitHub Release (Recommended)** | 👉 **[Download `VOID-X-windows-onedir.zip` (v3.3.0)](https://github.com/rupakdutta0/VOID-X/releases/tag/v3.3.0)** 👈 | Click **`VOID-X-windows-onedir.zip`** under **Assets** |
-| **Direct Release Asset** | 👉 **[Direct ZIP Download](https://github.com/rupakdutta0/VOID-X/releases/download/v3.3.0/VOID-X-windows-onedir.zip)** 👈 | Instant 1-click download while signed into GitHub |
-| **Google Drive Mirror** | 👉 **[Download from Google Drive](https://drive.google.com/file/d/1ueku62NC2bj2kQQaCksPsz6Y9bsiPRbp/view)** 👈 | **739.5 MB** ZIP (extracts to **1.68 GB** `VOID-X\` folder) |
+| **GitHub Release — Latest (`v3.3.1`)** | 👉 **[Download `VOID-X-v3.3.1-windows-onedir.zip`](https://github.com/rupakdutta0/VOID-X/releases/tag/v3.3.1)** 👈 | Includes `/v1/models` & `/chat/completions` normalization, live preview, model dropdown |
+| **Direct Release Asset (`v3.3.1`)** | 👉 **[Direct ZIP Download (`v3.3.1`)](https://github.com/rupakdutta0/VOID-X/releases/download/v3.3.1/VOID-X-v3.3.1-windows-onedir.zip)** 👈 | Instant 1-click download while signed into GitHub |
+| **Google Drive — Older Build (`v3.3.0`)** | 👉 **[Download `VOID-X-v3.3.0-windows-onedir.zip`](https://drive.google.com/file/d/1ueku62NC2bj2kQQaCksPsz6Y9bsiPRbp/view)** 👈 | **739.5 MB** ZIP (extracts to **1.68 GB** `VOID-X\` folder) |
 
 ### How to Run on Windows 👇👇
-1. Download **`VOID-X-windows-onedir.zip`** from any link above ⬆️
+1. Download **`VOID-X-v3.3.1-windows-onedir.zip`** from the GitHub links above ⬆️
 2. Right-click → **Extract All**
 3. Open the extracted **`VOID-X\`** folder and double-click **`VOID-X.exe`** *(keep `_internal\`, `ms-playwright\`, and `config.json` together inside the same folder)*
 4. On first launch, open **Settings → VL Pool / STT Pool** and add your provider & API key *(keys are stored securely in Windows Credential Manager via `keyring`, never in plain text)*

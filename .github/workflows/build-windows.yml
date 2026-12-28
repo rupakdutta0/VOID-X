@@ -37,32 +37,35 @@ jobs:
       - name: Zip VOID-X --onedir output folder
         shell: pwsh
         run: |
+          $tag = "v3.3.1"
+          $zipName = "VOID-X-$tag-windows-onedir.zip"
           Set-Location dist
-          7z a -tzip -mx=1 ..\VOID-X-windows-onedir.zip VOID-X
+          7z a -tzip -mx=1 "..\$zipName" VOID-X
           Set-Location ..
-          $zip = Get-Item "VOID-X-windows-onedir.zip"
-          Write-Host ("ZIP size: {0:N2} MB" -f ($zip.Length / 1MB))
+          $zip = Get-Item $zipName
+          Write-Host ("ZIP size ({0}): {1:N2} MB" -f $zipName, ($zip.Length / 1MB))
 
       - name: Upload VOID-X Windows EXE artifact
         uses: actions/upload-artifact@v4
         with:
-          name: VOID-X-windows-exe
-          path: VOID-X-windows-onedir.zip
+          name: VOID-X-v3.3.1-windows-exe
+          path: VOID-X-v3.3.1-windows-onedir.zip
           retention-days: 30
 
-      - name: Publish easy 1-click ZIP download to GitHub Release v3.3.0
+      - name: Publish easy 1-click ZIP download to GitHub Release v3.3.1
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "v3.3.0"
+          $tag = "v3.3.1"
+          $zipName = "VOID-X-$tag-windows-onedir.zip"
           $notes = @'
-          ## ⬇️ Easy 1-Click Windows ZIP Download 👇👇
+          ## ⬇️ Easy 1-Click Windows ZIP Download (v3.3.1) 👇👇
 
-          👉 **Click `VOID-X-windows-onedir.zip` under `Assets` below to download directly!**
+          👉 **Click `VOID-X-v3.3.1-windows-onedir.zip` under `Assets` below to download directly!**
 
           ### Quick Start
-          1. Download **`VOID-X-windows-onedir.zip`** below 👇👇
+          1. Download **`VOID-X-v3.3.1-windows-onedir.zip`** below 👇👇
           2. Right-click → **Extract All**
           3. Open the extracted **`VOID-X\`** folder and double-click **`VOID-X.exe`** *(keep all files together inside that folder)*
 
@@ -74,14 +77,14 @@ jobs:
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) { $exists = $true }
           if (-not $exists) {
-            gh release create $tag VOID-X-windows-onedir.zip `
-              --title "VOID-X v3.3.0 — Windows EXE Bundle (Easy ZIP Download)" `
+            gh release create $tag $zipName `
+              --title "VOID-X $tag — Windows EXE Bundle (Easy ZIP Download)" `
               --notes $notes `
               --latest
           } else {
             gh release edit $tag `
-              --title "VOID-X v3.3.0 — Windows EXE Bundle (Easy ZIP Download)" `
+              --title "VOID-X $tag — Windows EXE Bundle (Easy ZIP Download)" `
               --notes $notes `
               --latest
-            gh release upload $tag VOID-X-windows-onedir.zip --clobber
+            gh release upload $tag $zipName --clobber
           }
