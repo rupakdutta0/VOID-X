@@ -56,7 +56,14 @@ from PySide6.QtWidgets import (
 )
 
 from agent_orchestrator import AgentOrchestrator, TaskStatus
-from api_router import PROVIDER_PRESETS, SELECTOR_TIERS, TIERS, detect_max_output_tokens
+from api_router import (
+    PROVIDER_PRESETS,
+    SELECTOR_TIERS,
+    TIERS,
+    build_endpoint_url,
+    detect_max_output_tokens,
+    normalize_openai_base_url,
+)
 from browser_engine import RELAUNCH_EVERY_N_TASKS
 from config_store import ConfigStore
 from memory_manager import ImpVaultManager
@@ -136,7 +143,14 @@ class CustomProviderModal(QDialog):
         form.addRow("API Protocol:", self.protocol_combo)
 
         self.base_url_edit = QLineEdit(str(self.existing.get("base_url", "")))
+        self.base_url_edit.setPlaceholderText("e.g. http://localhost:11434/v1 or https://openrouter.ai/api/v1")
         form.addRow("Base URL:", self.base_url_edit)
+
+        self.endpoints_preview_lbl = QLabel("")
+        self.endpoints_preview_lbl.setStyleSheet("color: #7dd3fc; font-size: 11px;")
+        self.endpoints_preview_lbl.setWordWrap(True)
+        self.base_url_edit.textChanged.connect(self._update_endpoint_preview)
+        form.addRow("Active Endpoints:", self.endpoints_preview_lbl)
 
         model_row = QHBoxLayout()
         self.model_edit = QLineEdit(str(self.existing.get("model_name", "")))
@@ -150,6 +164,13 @@ class CustomProviderModal(QDialog):
         model_row.addWidget(self.model_lock_cb)
         model_row.addWidget(fetch_btn)
         form.addRow("Model Name:", model_row)
+
+        self._fetched_models: dict[str, int] = {}
+        self.fetched_combo = QComboBox()
+        self.fetched_combo.setPlaceholderText("Click 'Fetch Models' to load from /v1/models...")
+        self.fetched_combo.setVisible(False)
+        self.fetched_combo.currentTextChanged.connect(self._on_fetched_model_selected)
+        form.addRow("Fetched Models:", self.fetched_combo)
 
         self.api_key_edit = QLineEdit()
         self.api_key_edit.setEchoMode(QLineEdit.Password)
@@ -217,6 +238,30 @@ class CustomProviderModal(QDialog):
 
         if not self.existing:
             self._apply_preset(self.preset_combo.currentText())
+        self._update_endpoint_preview(self.base_url_edit.text())
+
+    def _update_endpoint_preview(self, raw_url: str) -> None:
+        raw = (raw_url or "").strip()
+        if not raw:
+            self.endpoints_preview_lbl.setText("Enter Base URL to preview /models and /chat/completions endpoints.")
+            return
+        models_url = build_endpoint_url(raw, "models")
+        if self.pool == "vl":
+            chat_url = build_endpoint_url(raw, "chat/completions")
+            self.endpoints_preview_lbl.setText(f"GET {models_url}\nPOST {chat_url}")
+        else:
+            stt_url = build_endpoint_url(raw, "audio/transcriptions")
+            self.endpoints_preview_lbl.setText(f"GET {models_url}\nPOST {stt_url}")
+
+    def _on_fetched_model_selected(self, model_id: str) -> None:
+        mid = (model_id or "").strip()
+        if not mid or mid not in self._fetched_models:
+            return
+        if not self.model_lock_cb.isChecked():
+            self.model_edit.setText(mid)
+        det = self._fetched_models[mid]
+        self.detected_lbl.setText(f"{det:,} tokens (auto-detected)")
+        self.max_out_spin.setValue(det)
 
     def _apply_preset(self, preset_name: str) -> None:
         preset = PROVIDER_PRESETS.get(preset_name)
@@ -237,15 +282,16 @@ class CustomProviderModal(QDialog):
             raise ValueError("Custom headers must be a JSON object.")
         model_name = self.model_edit.text().strip()
         detected = detect_max_output_tokens(model_name)
+        normalized_url = normalize_openai_base_url(self.base_url_edit.text())
         data: dict[str, Any] = {
             "id": self.existing.get("id", ""),
             "provider_name": self.name_edit.text().strip() or "Custom Provider",
             "api_protocol": self.protocol_combo.currentText(),
-            "base_url": self.base_url_edit.text().strip(),
+            "base_url": normalized_url,
             "model_name": model_name,
             "model_locked": self.model_lock_cb.isChecked(),
             "api_key_ref": self.existing.get("api_key_ref", ""),
-            "requires_api_key": "localhost" not in self.base_url_edit.text().lower(),
+            "requires_api_key": "localhost" not in normalized_url.lower(),
             "timeout_sec": self.timeout_spin.value(),
             "custom_headers": headers,
             "enabled": self.enabled_cb.isChecked(),
@@ -261,19 +307,31 @@ class CustomProviderModal(QDialog):
     def _fetch_models(self) -> None:
         try:
             data = self._build_dict()
+            models_url = build_endpoint_url(data["base_url"], "models")
             models = self.orchestrator.router.fetch_models(data, api_key=self.api_key_edit.text().strip() or None)
             if not models:
-                self.test_result_lbl.setText("No models returned by endpoint.")
+                self.fetched_combo.setVisible(False)
+                self.test_result_lbl.setText(f"No models returned by {models_url}.")
                 return
+            self._fetched_models = {m["id"]: int(m["detected_max_output_tokens"]) for m in models}
+            self.fetched_combo.blockSignals(True)
+            self.fetched_combo.clear()
+            for m in models:
+                self.fetched_combo.addItem(m["id"])
+            self.fetched_combo.setVisible(True)
+            self.fetched_combo.blockSignals(False)
+
             first = models[0]
             if not self.model_lock_cb.isChecked():
                 self.model_edit.setText(first["id"])
             det = int(first["detected_max_output_tokens"])
             self.detected_lbl.setText(f"{det:,} tokens (auto-detected)")
             self.max_out_spin.setValue(det)
-            self.test_result_lbl.setText(f"Fetched {len(models)} model(s). Selected: {first['id']} ({det:,} max out).")
+            self.test_result_lbl.setText(
+                f"✔ Fetched {len(models)} model(s) from {models_url}. Select one in 'Fetched Models'."
+            )
         except Exception as exc:
-            self.test_result_lbl.setText(f"Fetch failed: {exc}")
+            self.test_result_lbl.setText(f"✘ Fetch failed: {exc}")
 
     def _test_connection(self) -> None:
         try:
@@ -694,6 +752,29 @@ class VoidXFloatingBar(QMainWindow):
         text = self.cmd_edit.text().strip()
         if not text:
             return
+        enabled_vl = [p for p in self.config_store.list_providers("vl") if p.get("enabled", False)]
+        if not enabled_vl:
+            reply = QMessageBox.question(
+                self,
+                "No Provider Configured",
+                "No enabled VL API provider found yet.\n"
+                "Would you like to open Add Provider (/v1/models & /chat/completions) now?",
+            )
+            if reply == QMessageBox.Yes:
+                dlg = CustomProviderModal(
+                    self,
+                    pool="vl",
+                    config_store=self.config_store,
+                    orchestrator=self.orchestrator,
+                    voice_engine=self.voice_engine,
+                )
+                if dlg.exec() != QDialog.Accepted:
+                    return
+                enabled_vl = [p for p in self.config_store.list_providers("vl") if p.get("enabled", False)]
+                if not enabled_vl:
+                    return
+            else:
+                return
         self.cmd_edit.clear()
         self.orchestrator.start_task_async(text)
 

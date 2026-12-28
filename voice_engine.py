@@ -36,8 +36,9 @@ def _default_stt_caller(
     prompt_hint: str,
 ) -> STTResponse:
     """Send in-memory WAV bytes to an OpenAI-compatible /audio/transcriptions endpoint."""
-    base_url = str(provider.get("base_url", "")).rstrip("/")
-    url = f"{base_url}/audio/transcriptions"
+    from api_router import build_endpoint_url
+
+    url = build_endpoint_url(str(provider.get("base_url", "")), "audio/transcriptions")
     headers: dict[str, str] = {}
     if isinstance(provider.get("custom_headers"), dict):
         for k, v in provider["custom_headers"].items():

@@ -177,6 +177,47 @@ def _adjacent_tier_order(target_tier: str) -> list[str]:
     return ordered
 
 
+_STRIP_SUFFIXES: tuple[str, ...] = (
+    "/chat/completions",
+    "/audio/transcriptions",
+    "/models",
+)
+
+
+def normalize_openai_base_url(raw_url: str) -> str:
+    """Normalize an OpenAI-compatible base URL for /models and /chat/completions.
+
+    - Strips trailing slashes and accidental endpoint suffixes
+      (/chat/completions, /models, /audio/transcriptions).
+    - Appends /v1 automatically when only a bare host URL is entered
+      (e.g. http://localhost:11434 -> http://localhost:11434/v1).
+    - Preserves custom versioned paths such as /api/v1, /openai/v1, or /v4.
+    """
+    from urllib.parse import urlparse, urlunparse
+
+    cleaned = (raw_url or "").strip().rstrip("/")
+    if not cleaned:
+        return ""
+    lower = cleaned.lower()
+    for suffix in _STRIP_SUFFIXES:
+        if lower.endswith(suffix):
+            cleaned = cleaned[: -len(suffix)].rstrip("/")
+            lower = cleaned.lower()
+            break
+
+    parsed = urlparse(cleaned)
+    if parsed.scheme and parsed.netloc and parsed.path in ("", "/"):
+        cleaned = urlunparse(parsed._replace(path="/v1"))
+    return cleaned.rstrip("/")
+
+
+def build_endpoint_url(base_url: str, endpoint: str) -> str:
+    """Build a clean endpoint URL (e.g. .../v1/models or .../v1/chat/completions)."""
+    norm = normalize_openai_base_url(base_url)
+    ep = (endpoint or "").strip().lstrip("/")
+    return f"{norm}/{ep}" if norm else f"/{ep}"
+
+
 def _default_openai_caller(
     provider: dict[str, Any],
     api_key: str | None,
@@ -184,8 +225,7 @@ def _default_openai_caller(
     max_output_tokens: int,
 ) -> ProviderCallResponse:
     """Default OpenAI-compatible HTTP caller using httpx."""
-    base_url = str(provider.get("base_url", "")).rstrip("/")
-    url = f"{base_url}/chat/completions"
+    url = build_endpoint_url(str(provider.get("base_url", "")), "chat/completions")
     headers = {"Content-Type": "application/json"}
     custom_headers = provider.get("custom_headers")
     if isinstance(custom_headers, dict):
@@ -429,8 +469,7 @@ class APIRouter:
 
     def fetch_models(self, provider: dict[str, Any], api_key: str | None = None) -> list[dict[str, Any]]:
         """Fetch available model IDs and detected max output limits from /models."""
-        base_url = str(provider.get("base_url", "")).rstrip("/")
-        url = f"{base_url}/models"
+        url = build_endpoint_url(str(provider.get("base_url", "")), "models")
         headers = dict(provider.get("custom_headers") or {})
         if api_key is None and provider.get("api_key_ref"):
             api_key = self.config_store.vault.get_secret(str(provider["api_key_ref"]))
@@ -440,15 +479,31 @@ class APIRouter:
             resp = client.get(url, headers=headers)
             resp.raise_for_status()
             payload = resp.json()
-        models = payload.get("data", []) if isinstance(payload, dict) else []
+        raw_models = []
+        if isinstance(payload, dict):
+            if isinstance(payload.get("data"), list):
+                raw_models = payload["data"]
+            elif isinstance(payload.get("models"), list):
+                raw_models = payload["models"]
+        elif isinstance(payload, list):
+            raw_models = payload
         results: list[dict[str, Any]] = []
-        for item in models:
-            if isinstance(item, dict) and item.get("id"):
-                mid = str(item["id"])
+        for item in raw_models:
+            if isinstance(item, dict):
+                mid = str(item.get("id") or item.get("name") or "").strip()
+                if mid:
+                    results.append(
+                        {
+                            "id": mid,
+                            "detected_max_output_tokens": detect_max_output_tokens(mid, item),
+                        }
+                    )
+            elif isinstance(item, str) and item.strip():
+                mid = item.strip()
                 results.append(
                     {
                         "id": mid,
-                        "detected_max_output_tokens": detect_max_output_tokens(mid, item),
+                        "detected_max_output_tokens": detect_max_output_tokens(mid, None),
                     }
                 )
         return results

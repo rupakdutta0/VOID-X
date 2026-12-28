@@ -23,8 +23,10 @@ from api_router import (
     APIRouter,
     ProviderCallResponse,
     RouterAbortedError,
+    build_endpoint_url,
     classify_complexity,
     detect_max_output_tokens,
+    normalize_openai_base_url,
 )
 from browser_engine import RELAUNCH_EVERY_N_TASKS, BrowserEngine
 from config_store import ConfigStore, InMemoryKeyringBackend, SecretVault, assert_no_plain_secrets
@@ -526,3 +528,60 @@ def test_orchestrator_runs_past_30_steps_and_recovers_from_bad_json(tmp_path: Pa
     status = orch.run_task("large project run 34 steps")
     assert status.state == "done"
     assert status.step_counter == 34
+
+
+def test_openai_url_normalization_and_fetch_models(tmp_path: Path, monkeypatch) -> None:
+    assert normalize_openai_base_url("http://localhost:11434") == "http://localhost:11434/v1"
+    assert normalize_openai_base_url("http://localhost:11434/") == "http://localhost:11434/v1"
+    assert normalize_openai_base_url("https://openrouter.ai/api/v1") == "https://openrouter.ai/api/v1"
+    assert normalize_openai_base_url("https://api.example.com/v1/chat/completions") == "https://api.example.com/v1"
+    assert normalize_openai_base_url("https://api.example.com/v1/models") == "https://api.example.com/v1"
+    assert normalize_openai_base_url("https://api.z.ai/api/paas/v4") == "https://api.z.ai/api/paas/v4"
+
+    assert build_endpoint_url("http://localhost:11434", "models") == "http://localhost:11434/v1/models"
+    assert build_endpoint_url("http://localhost:11434/v1/chat/completions", "chat/completions") == "http://localhost:11434/v1/chat/completions"
+    assert build_endpoint_url("https://api.groq.com/openai/v1", "audio/transcriptions") == "https://api.groq.com/openai/v1/audio/transcriptions"
+
+    captured_urls: list[str] = []
+
+    class FakeResp:
+        def __init__(self, payload: dict) -> None:
+            self._payload = payload
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return self._payload
+
+    class FakeClient:
+        def __init__(self, timeout: float = 20) -> None:
+            self.timeout = timeout
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def get(self, url: str, headers: dict | None = None):
+            captured_urls.append(url)
+            if "alt" in url:
+                return FakeResp({"models": [{"name": "local-vl:7b"}, "backup-model"]})
+            return FakeResp({"data": [{"id": "gpt-4.1", "max_output_tokens": 32768}, {"id": "gemini-2.5-flash"}]})
+
+    import api_router
+
+    monkeypatch.setattr(api_router.httpx, "Client", FakeClient)
+    store = make_test_store(tmp_path)
+    router = APIRouter(store)
+
+    m1 = router.fetch_models({"base_url": "https://api.example.com/v1/chat/completions"})
+    assert captured_urls[-1] == "https://api.example.com/v1/models"
+    assert [x["id"] for x in m1] == ["gpt-4.1", "gemini-2.5-flash"]
+    assert m1[0]["detected_max_output_tokens"] == 32768
+
+    m2 = router.fetch_models({"base_url": "http://alt.local:11434"})
+    assert captured_urls[-1] == "http://alt.local:11434/v1/models"
+    assert [x["id"] for x in m2] == ["local-vl:7b", "backup-model"]
+
