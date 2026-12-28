@@ -1,6 +1,6 @@
-# VOID-X v3.3 (Option B Lightweight) — Windows --onedir Packaging Script
-# Generates: dist\VOID-X\VOID-X.exe (+ _internal\, orb.qml, assets\, Playwright Chromium, config.json)
-# Excludes heavy faster-whisper weights and NVIDIA CUDA DLLs.
+# VOID-X v4.0 (OpenSky-Hybrid Edition) — Windows --onedir Packaging Script
+# Generates: dist\VOID-X\VOID-X.exe (+ _internal\, orb.qml, overlay.qml, assets\, Playwright Chromium, config.json)
+# Excludes heavy faster-whisper weights, NVIDIA CUDA DLLs, unused Qt modules, and duplicate headless_shell.
 
 $ErrorActionPreference = "Stop"
 $ProjectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -20,6 +20,12 @@ Write-Host "==> [3/6] Installing isolated Playwright Chromium binary..." -Foregr
 $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $ProjectRoot "build\ms-playwright"
 python -m playwright install chromium
 
+# Remove duplicate chromium_headless_shell (saves ~250-300 MB; browser_engine uses full Chromium --headless=new)
+Get-ChildItem "build\ms-playwright" -Directory -Filter "chromium_headless_shell*" -ErrorAction SilentlyContinue | ForEach-Object {
+    Write-Host "    Removing duplicate binary folder: $($_.Name)" -ForegroundColor DarkYellow
+    Remove-Item -Recurse -Force $_.FullName
+}
+
 Write-Host "==> [4/6] Running automated pytest suite..." -ForegroundColor Cyan
 python -m pytest -q
 if ($LASTEXITCODE -ne 0) {
@@ -38,6 +44,7 @@ pyinstaller `
     --name VOID-X `
     --icon "assets\voidx_icon.ico" `
     --add-data "orb.qml;." `
+    --add-data "overlay.qml;." `
     --add-data "assets;assets" `
     --add-data "config.example.json;." `
     --hidden-import "PySide6.QtQuick" `
@@ -45,11 +52,35 @@ pyinstaller `
     --hidden-import "PySide6.QtQml" `
     --hidden-import "PySide6.QtNetwork" `
     --hidden-import "keyring.backends.Windows" `
+    --hidden-import "uiautomation" `
+    --hidden-import "comtypes" `
     --collect-data "playwright" `
     --exclude-module "torch" `
     --exclude-module "cuda" `
     --exclude-module "faster_whisper" `
     --exclude-module "ctranslate2" `
+    --exclude-module "PySide6.QtWebEngineCore" `
+    --exclude-module "PySide6.QtWebEngineWidgets" `
+    --exclude-module "PySide6.QtWebEngineQuick" `
+    --exclude-module "PySide6.QtPdf" `
+    --exclude-module "PySide6.QtPdfWidgets" `
+    --exclude-module "PySide6.Qt3DCore" `
+    --exclude-module "PySide6.Qt3DRender" `
+    --exclude-module "PySide6.Qt3DInput" `
+    --exclude-module "PySide6.Qt3DExtras" `
+    --exclude-module "PySide6.QtCharts" `
+    --exclude-module "PySide6.QtDataVisualization" `
+    --exclude-module "PySide6.QtDesigner" `
+    --exclude-module "PySide6.QtMultimedia" `
+    --exclude-module "PySide6.QtMultimediaWidgets" `
+    --exclude-module "PySide6.QtSql" `
+    --exclude-module "PySide6.QtTest" `
+    --exclude-module "PySide6.QtBluetooth" `
+    --exclude-module "PySide6.QtNfc" `
+    --exclude-module "PySide6.QtLocation" `
+    --exclude-module "PySide6.QtPositioning" `
+    --exclude-module "PySide6.QtSensors" `
+    --exclude-module "PySide6.QtSerialPort" `
     main.py
 
 if ($LASTEXITCODE -ne 0) {
@@ -74,7 +105,15 @@ if (Test-Path $SelfTestLog) {
     Get-Content $SelfTestLog
 }
 
-$FolderSizeMB = [math]::Round(((Get-ChildItem "dist\VOID-X" -Recurse | Measure-Object -Property Length -Sum).Sum / 1MB), 1)
+$FolderBytes = (Get-ChildItem "dist\VOID-X" -Recurse -File | Measure-Object -Property Length -Sum).Sum
+$FolderSizeMB = [math]::Round(($FolderBytes / 1MB), 1)
+$InternalBytes = (Get-ChildItem "dist\VOID-X\_internal" -Recurse -File | Measure-Object -Property Length -Sum).Sum
+$PlaywrightBytes = if (Test-Path "dist\VOID-X\ms-playwright") {
+    (Get-ChildItem "dist\VOID-X\ms-playwright" -Recurse -File | Measure-Object -Property Length -Sum).Sum
+} else { 0 }
+
 Write-Host ""
-Write-Host "BUILD COMPLETE: dist\VOID-X\VOID-X.exe ($FolderSizeMB MB total)" -ForegroundColor Green
+Write-Host ("BUILD COMPLETE: dist\VOID-X\VOID-X.exe ({0:N1} MB unzipped total)" -f $FolderSizeMB) -ForegroundColor Green
+Write-Host ("  - _internal\     : {0:N1} MB" -f ($InternalBytes / 1MB)) -ForegroundColor Cyan
+Write-Host ("  - ms-playwright\ : {0:N1} MB" -f ($PlaywrightBytes / 1MB)) -ForegroundColor Cyan
 Write-Host "Keep the entire dist\VOID-X\ folder together when distributing." -ForegroundColor Yellow

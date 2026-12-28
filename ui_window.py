@@ -29,8 +29,8 @@ import sys
 from pathlib import Path
 from typing import Any, Callable
 
-from PySide6.QtCore import QObject, QUrl, Qt, Signal, Slot
-from PySide6.QtGui import QColor, QFont, QIcon
+from PySide6.QtCore import QObject, QTimer, QUrl, Qt, Signal, Slot
+from PySide6.QtGui import QColor, QFont, QIcon, QKeySequence, QShortcut
 from PySide6.QtQuickWidgets import QQuickWidget
 from PySide6.QtWidgets import (
     QApplication,
@@ -67,8 +67,10 @@ from api_router import (
 from browser_engine import RELAUNCH_EVERY_N_TASKS
 from config_store import ConfigStore
 from memory_manager import ImpVaultManager
-from prompts_defaults import get_immutable_security_prefix
+from prompts_defaults import APP_VERSION, get_immutable_security_prefix
+from vision_agent import UIAFastPathInspector, layout_number_badges
 from voice_engine import VoiceEngine
+from workflow_manager import compile_workflow
 
 DARK_STYLESHEET = """
 QWidget { background-color: #0f172a; color: #e2e8f0; font-family: 'Segoe UI', sans-serif; font-size: 12px; }
@@ -100,8 +102,89 @@ class UIBridge(QObject):
     audio_level_updated = Signal(float)
     ask_user_requested = Signal(str, object)
     approval_requested = Signal(str, object)
+    overlay_updated = Signal(dict)
     mic_hotkey_triggered = Signal()
     stop_hotkey_triggered = Signal()
+
+
+class ScreenOverlayWindow(QWidget):
+    """Transparent click-through full-screen QML overlay (overlay.qml)."""
+
+    def __init__(self, qml_path: Path) -> None:
+        super().__init__(None)
+        self.setWindowFlags(
+            Qt.WindowStaysOnTopHint
+            | Qt.FramelessWindowHint
+            | Qt.Tool
+            | Qt.WindowTransparentForInput
+        )
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.qml_widget = QQuickWidget(self)
+        self.qml_widget.setResizeMode(QQuickWidget.SizeRootObjectToView)
+        self.qml_widget.setClearColor(Qt.transparent)
+        self.qml_widget.setAttribute(Qt.WA_AlwaysStackOnTop, True)
+        if qml_path.exists():
+            self.qml_widget.setSource(QUrl.fromLocalFile(str(qml_path)))
+        layout.addWidget(self.qml_widget)
+
+        self._ttl_timer = QTimer(self)
+        self._ttl_timer.setSingleShot(True)
+        self._ttl_timer.timeout.connect(self.clear)
+        self._active_badges: list[dict[str, Any]] = []
+
+    def _fit_primary_screen(self) -> None:
+        screen = QApplication.primaryScreen()
+        if screen is not None:
+            self.setGeometry(screen.geometry())
+
+    def _set_root_prop(self, name: str, value: Any) -> None:
+        root = self.qml_widget.rootObject()
+        if root is not None:
+            root.setProperty(name, value)
+
+    def show_badges(self, badges: list[dict[str, Any]], ttl_ms: int = 20000) -> None:
+        self._fit_primary_screen()
+        self._active_badges = list(badges)
+        self._set_root_prop("badges", self._active_badges)
+        self._set_root_prop("callouts", [])
+        self._set_root_prop("overlayVisible", bool(self._active_badges))
+        if self._active_badges:
+            self.show()
+            self._ttl_timer.start(max(1000, min(60000, int(ttl_ms))))
+        else:
+            self.hide()
+
+    def show_callout(self, payload: dict[str, Any]) -> None:
+        self._fit_primary_screen()
+        callout = {
+            "x": float(payload.get("x", 0)),
+            "y": float(payload.get("y", 0)),
+            "w": float(payload.get("w", 0)),
+            "h": float(payload.get("h", 0)),
+            "text": str(payload.get("text", "")),
+            "kind": str(payload.get("kind", "label")),
+        }
+        self._set_root_prop("callouts", [callout])
+        self._set_root_prop("overlayVisible", True)
+        self.show()
+        self._ttl_timer.start(max(1000, min(60000, int(payload.get("ttl_ms", 20000)))))
+
+    def clear(self) -> None:
+        self._ttl_timer.stop()
+        self._active_badges = []
+        self._set_root_prop("badges", [])
+        self._set_root_prop("callouts", [])
+        self._set_root_prop("overlayVisible", False)
+        self.hide()
+
+    @property
+    def active_badges(self) -> list[dict[str, Any]]:
+        return list(self._active_badges)
 
 
 class CustomProviderModal(QDialog):
@@ -654,13 +737,16 @@ class VoidXFloatingBar(QMainWindow):
                     return cand
             return Path(__file__).resolve().parent / rel
 
-        self.setWindowTitle("VOID-X")
+        self.setWindowTitle(f"VOID-X v{APP_VERSION}")
         icon_path = _asset("assets/voidx_icon.png")
         if icon_path.exists():
             self.setWindowIcon(QIcon(str(icon_path)))
         self.setWindowFlags(Qt.WindowStaysOnTopHint | Qt.Tool)
-        self.setMinimumWidth(860)
+        self.setMinimumWidth(920)
         self.setStyleSheet(DARK_STYLESHEET)
+
+        # Transparent click-through QML Screen Overlay (OpenSky-Hybrid)
+        self.overlay = ScreenOverlayWindow(_asset("overlay.qml"))
 
         central = QWidget()
         self.setCentralWidget(central)
@@ -691,6 +777,13 @@ class VoidXFloatingBar(QMainWindow):
         self.tier_combo.currentTextChanged.connect(lambda t: self.config_store.set("active_tier", t))
         bar.addWidget(self.tier_combo)
 
+        # UI Automation Numbered Overlay Toggle (OpenSky Numbers pattern)
+        self.numbers_btn = QPushButton("#")
+        self.numbers_btn.setToolTip("Toggle numbered UI Automation overlay badges")
+        self.numbers_btn.setFixedWidth(34)
+        self.numbers_btn.clicked.connect(self.toggle_number_overlay)
+        bar.addWidget(self.numbers_btn)
+
         # Isolated Browser Globe Toggle
         self.globe_btn = QPushButton("Browser")
         self.globe_btn.setToolTip("Toggle isolated ephemeral Playwright Chromium panel")
@@ -699,7 +792,7 @@ class VoidXFloatingBar(QMainWindow):
 
         # Command Input
         self.cmd_edit = QLineEdit()
-        self.cmd_edit.setPlaceholderText("Ask VOID-X anything (English / Hindi / Bengali / Hinglish)...")
+        self.cmd_edit.setPlaceholderText("Ask VOID-X v4.0 anything (English / Hindi / Bengali / Hinglish)...")
         self.cmd_edit.returnPressed.connect(self._run_command)
         bar.addWidget(self.cmd_edit, 1)
 
@@ -711,12 +804,12 @@ class VoidXFloatingBar(QMainWindow):
         # Red Emergency Stop button
         self.stop_btn = QPushButton("STOP")
         self.stop_btn.setObjectName("StopBtn")
-        self.stop_btn.setToolTip("Instant Emergency Kill-Switch (Ctrl+Alt+X)")
+        self.stop_btn.setToolTip("Instant Emergency Kill-Switch (Ctrl+Alt+X / Esc)")
         self.stop_btn.clicked.connect(self.trigger_emergency_stop)
         bar.addWidget(self.stop_btn)
 
         # Status Pill
-        self.status_pill = QLabel("Idle | Auto | 0/4")
+        self.status_pill = QLabel("Idle | Auto | e0 | 0/4")
         self.status_pill.setObjectName("StatusPill")
         bar.addWidget(self.status_pill)
 
@@ -725,15 +818,59 @@ class VoidXFloatingBar(QMainWindow):
         self.gear_btn.clicked.connect(self._open_settings)
         bar.addWidget(self.gear_btn)
 
+        # OpenSky pattern: Esc immediately bumps epoch & clears overlay
+        self._esc_shortcut = QShortcut(QKeySequence(Qt.Key_Escape), self)
+        self._esc_shortcut.activated.connect(self.trigger_emergency_stop)
+
         # Bridge connections
         self.bridge.status_updated.connect(self._apply_status)
         self.bridge.audio_level_updated.connect(self._apply_audio_level)
+        self.bridge.overlay_updated.connect(self._apply_overlay_payload)
         self.orchestrator.on_status = lambda st: self.bridge.status_updated.emit(st)
+        self.orchestrator.set_overlay_callback(lambda payload: self.bridge.overlay_updated.emit(payload))
 
     def _set_orb_prop(self, name: str, value: Any) -> None:
         root_obj = self.orb_widget.rootObject()
         if root_obj is not None:
             root_obj.setProperty(name, value)
+
+    @Slot(dict)
+    def _apply_overlay_payload(self, payload: dict[str, Any]) -> None:
+        mode = str(payload.get("mode", "callout")).lower()
+        if mode == "clear":
+            self.overlay.clear()
+        elif mode == "numbers":
+            self.toggle_number_overlay(force_show=True)
+        else:
+            self.overlay.show_callout(payload)
+
+    def clear_overlay(self) -> None:
+        self.overlay.clear()
+
+    def toggle_number_overlay(self, force_show: bool = False) -> None:
+        if not force_show and self.overlay.active_badges:
+            self.overlay.clear()
+            return
+        controls = self.orchestrator.uia_inspector.snapshot_controls()
+        screen = QApplication.primaryScreen()
+        geo = screen.geometry() if screen is not None else None
+        vw = geo.width() if geo is not None else 1920
+        vh = geo.height() if geo is not None else 1080
+        vl = geo.left() if geo is not None else 0
+        vt = geo.top() if geo is not None else 0
+        badges = layout_number_badges(
+            controls,
+            viewport_left=vl,
+            viewport_top=vt,
+            viewport_width=vw,
+            viewport_height=vh,
+        )
+        if badges:
+            self.overlay.show_badges(badges, ttl_ms=20000)
+            self.status_pill.setText(f"Overlay: {len(badges)} UI controls numbered")
+        else:
+            self.overlay.clear()
+            self.status_pill.setText("No UIA controls in foreground")
 
     @Slot(object)
     def _apply_status(self, st: TaskStatus) -> None:
@@ -742,7 +879,8 @@ class VoidXFloatingBar(QMainWindow):
         tok_badge = f" {st.used_max_output:,}/{st.detected_max_output:,}" if st.detected_max_output else ""
         backoff = f" | 429:{st.backoff_sec}s" if st.backoff_sec else ""
         counter = f"{st.temp_call_counter}/4" if st.temp_call_counter else f"Step {st.step_counter}"
-        self.status_pill.setText(f"{st.tier} | {st.model or 'Ready'}{tok_badge} | {counter}{backoff}")
+        uia_tag = f" | UIA:{st.uia_control_count}" if st.uia_control_count else ""
+        self.status_pill.setText(f"{st.tier} | {st.model or 'Ready'}{tok_badge} | e{st.epoch_id} | {counter}{uia_tag}{backoff}")
 
     @Slot(float)
     def _apply_audio_level(self, level: float) -> None:
@@ -803,9 +941,10 @@ class VoidXFloatingBar(QMainWindow):
                 QMessageBox.warning(self, "STT Error", str(exc))
 
     def trigger_emergency_stop(self) -> None:
-        self.orchestrator.emergency_stop()
+        self.overlay.clear()
+        self.orchestrator.emergency_stop("emergency_stop")
         self._set_orb_prop("orbState", "error")
-        self.status_pill.setText("STOPPED (Emergency Kill-Switch)")
+        self.status_pill.setText(f"STOPPED | epoch #{self.orchestrator.epoch_manager.current_id}")
 
     def _show_browser_status(self) -> None:
         b = self.orchestrator.browser.get_status()

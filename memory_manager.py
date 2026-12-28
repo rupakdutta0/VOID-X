@@ -553,6 +553,7 @@ def build_messages_payload(
     screenshot_bytes: bytes | None = None,
     screenshot_mime: str = "image/jpeg",
     dpi_metadata: dict[str, Any] | None = None,
+    uia_summary: str = "",
     temp_summary: str = "",
     imp_notes: list[dict[str, str]] | None = None,
     recent_steps: list[dict[str, Any]] | None = None,
@@ -561,7 +562,7 @@ def build_messages_payload(
     """Build OpenAI-compatible VL messages array in immutable 5-level priority order:
 
     1. Immutable Zero-Trust Security Prefix + Active Master System Prompt
-    2. Current single live RAM screenshot + DPI metadata
+    2. Current single live RAM screenshot + DPI metadata + foreground UIA summary
     3. Original User Goal + active Desktop\\voidx-temp summary
     4. Relevant Desktop\\voidx-imp notes (only when needed for the current step)
     5. Sliding window of ONLY the last 2-3 recent steps at the very end
@@ -572,10 +573,13 @@ def build_messages_payload(
     system_content = f"{get_immutable_security_prefix()}\n\n{active_master}"
     messages: list[dict[str, Any]] = [{"role": "system", "content": system_content}]
 
-    # Level 2 — Current single live RAM screenshot + DPI metadata
+    # Level 2 — Current single live RAM screenshot + DPI metadata + UIA tree summary
     level2_parts: list[dict[str, Any]] = []
     meta_str = f"DPI Metadata: {dpi_metadata}" if dpi_metadata else "DPI Metadata: default"
-    level2_parts.append({"type": "text", "text": f"[PRIORITY 2 — LIVE SCREENSHOT] {meta_str}"})
+    level2_text = f"[PRIORITY 2 — LIVE SCREENSHOT] {meta_str}"
+    if uia_summary.strip():
+        level2_text += "\n" + wrap_untrusted_data(uia_summary.strip(), source="uia_controls")
+    level2_parts.append({"type": "text", "text": level2_text})
     if screenshot_bytes:
         b64 = base64.b64encode(screenshot_bytes).decode("ascii")
         level2_parts.append(

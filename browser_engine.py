@@ -29,6 +29,8 @@ from memory_manager import wrap_untrusted_data
 # Immutable safeguard — cannot be disabled via config.json or Settings UI
 RELAUNCH_EVERY_N_TASKS: Final[int] = 5
 
+from urllib.parse import urlparse
+
 _LOGIN_CHALLENGE_KEYWORDS: Final[tuple[str, ...]] = (
     "verify you are human",
     "captcha",
@@ -40,6 +42,30 @@ _LOGIN_CHALLENGE_KEYWORDS: Final[tuple[str, ...]] = (
     "enter otp",
     "sign in to continue",
 )
+
+
+def validate_browser_url(raw_url: str) -> str:
+    """Validate and normalize a URL (OpenSky browserURL hardening).
+
+    Allows only http/https without embedded username/password, whitespace,
+    backslashes, or control characters. Rejects file://, javascript:, data:.
+    """
+    text = (raw_url or "").strip()
+    if not text or len(text) > 4096:
+        raise ValueError("URL cannot be empty or exceed 4096 characters.")
+    if any(ch.isspace() or ord(ch) < 32 or ch == "\\" for ch in text):
+        raise ValueError("URL contains disallowed whitespace or control characters.")
+    lower = text.lower()
+    if any(lower.startswith(s) for s in ("javascript:", "data:", "file:", "vbscript:", "about:", "chrome:", "edge:")):
+        raise ValueError("Disallowed URL scheme. Only http/https allowed.")
+    if "://" not in text:
+        text = f"https://{text}"
+    parsed = urlparse(text)
+    if parsed.scheme.lower() not in ("http", "https"):
+        raise ValueError(f"Disallowed URL scheme '{parsed.scheme}'. Only http/https allowed.")
+    if not parsed.hostname or parsed.username or parsed.password:
+        raise ValueError("URL must have a valid hostname and must not embed credentials.")
+    return text
 
 
 def _cleanup_orphan_chromium_processes(target_pids: set[int] | None = None) -> int:
@@ -147,16 +173,25 @@ class BrowserEngine:
             self._playwright = sync_playwright().start()
 
         # Always launch an isolated Chromium instance (never user's personal profile)
-        self._browser = self._playwright.chromium.launch(
-            headless=self.headless,
-            args=[
-                "--disable-background-networking",
-                "--disable-default-apps",
-                "--disable-sync",
-                "--no-first-run",
-                "--mute-audio",
-            ],
-        )
+        launch_args = [
+            "--disable-background-networking",
+            "--disable-default-apps",
+            "--disable-sync",
+            "--no-first-run",
+            "--mute-audio",
+        ]
+        launch_kwargs: dict[str, Any] = {
+            "headless": self.headless,
+            "args": launch_args,
+        }
+        # If packaged without duplicate chromium_headless_shell, use full Chromium's --headless=new
+        if self.headless and self._playwright_factory is None:
+            launch_kwargs["channel"] = "chromium"
+        try:
+            self._browser = self._playwright.chromium.launch(**launch_kwargs)
+        except Exception:
+            launch_kwargs.pop("channel", None)
+            self._browser = self._playwright.chromium.launch(**launch_kwargs)
         self.enabled = True
 
     def _create_ephemeral_context(self) -> None:
@@ -235,11 +270,7 @@ class BrowserEngine:
     def open_url(self, url: str) -> dict[str, Any]:
         if self.stop_event.is_set():
             raise RuntimeError("Emergency Stop active — browser_open aborted.")
-        clean_url = url.strip()
-        if not clean_url:
-            raise ValueError("URL cannot be empty.")
-        if "://" not in clean_url:
-            clean_url = f"https://{clean_url}"
+        clean_url = validate_browser_url(url)
         with self._lock:
             self._create_ephemeral_context()
             self._page.goto(clean_url, wait_until="domcontentloaded", timeout=30000)

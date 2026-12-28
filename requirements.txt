@@ -1,10 +1,11 @@
-# VOID-X v3.3 (Option B Lightweight — Anti-Gravity Edition)
+# VOID-X v4.0 (OpenSky-Hybrid Edition)
 # No heavy CUDA DLLs or local faster-whisper weights bundled.
 
 PySide6>=6.7.0,<7.0.0
 mss>=9.0.1,<11.0.0
 pillow>=10.3.0,<14.0.0
 pyautogui>=0.9.54,<1.0.0
+uiautomation>=2.0.18,<3.0.0; sys_platform == "win32"
 sounddevice>=0.4.6,<1.0.0
 scipy>=1.13.0,<2.0.0
 openai>=1.35.0,<3.0.0

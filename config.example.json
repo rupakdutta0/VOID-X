@@ -1,7 +1,8 @@
 {
-  "app_version": "3.3.0",
+  "app_version": "4.0.0",
   "language": "en",
   "active_tier": "Auto",
+  "saved_workflows": {},
   "vl_providers": [
     {
       "id": "ollama-local-vl",
@@ -98,15 +99,18 @@
     "max_width_px": 1280,
     "image_format": "JPEG",
     "jpeg_quality": 82,
-    "dpi_scaling_enabled": true
+    "dpi_scaling_enabled": true,
+    "uia_fast_path": true
   },
   "hotkeys": {
     "wake_ptt": "Ctrl+Space",
-    "emergency_stop": "Ctrl+Alt+X"
+    "emergency_stop": "Ctrl+Alt+X",
+    "cancel_esc": "Esc"
   },
   "ui": {
     "always_on_top": true,
     "opacity": 0.96,
-    "show_browser_panel": false
+    "show_browser_panel": false,
+    "overlay_enabled": true
   }
 }

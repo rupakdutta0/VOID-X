@@ -179,11 +179,12 @@ def assert_no_plain_secrets(obj: Any, path: str = "root") -> None:
 def default_config() -> dict[str, Any]:
     """Return a clean default configuration dictionary (no secrets)."""
     return {
-        "app_version": "3.3.0",
+        "app_version": "4.0.0",
         "language": "en",
         "active_tier": "Auto",
         "vl_providers": [],
         "stt_providers": [],
+        "saved_workflows": {},
         "prompts": {
             "vl_master_prompt": get_default_vl_prompt(),
             "stt_hint": get_default_stt_hint(),
@@ -193,15 +194,18 @@ def default_config() -> dict[str, Any]:
             "image_format": "JPEG",
             "jpeg_quality": 82,
             "dpi_scaling_enabled": True,
+            "uia_fast_path": True,
         },
         "hotkeys": {
             "wake_ptt": "Ctrl+Space",
             "emergency_stop": "Ctrl+Alt+X",
+            "cancel_esc": "Esc",
         },
         "ui": {
             "always_on_top": True,
             "opacity": 0.96,
             "show_browser_panel": False,
+            "overlay_enabled": True,
         },
     }
 
@@ -401,3 +405,49 @@ class ConfigStore:
                     item["status"] = status
                     self.save()
                     return
+
+    # ------------------------------------------------------------------
+    # Saved Local Workflows (OpenSky-inspired multi-step macro storage)
+    # ------------------------------------------------------------------
+    def list_workflows(self) -> dict[str, list[dict[str, Any]]]:
+        """Return a deep copy of all saved local workflows."""
+        with self._lock:
+            raw = self._data.get("saved_workflows")
+            if not isinstance(raw, dict):
+                return {}
+            return copy.deepcopy(raw)
+
+    def get_workflow(self, name: str) -> list[dict[str, Any]] | None:
+        key = re.sub(r"[^a-z0-9\-]+", "-", (name or "").strip().lower()).strip("-")
+        with self._lock:
+            raw = self._data.get("saved_workflows")
+            if not isinstance(raw, dict) or key not in raw:
+                return None
+            return copy.deepcopy(raw[key])
+
+    def save_workflow(self, name: str, steps: list[dict[str, Any]]) -> str:
+        """Persist a validated local workflow inside config.json (no secrets allowed)."""
+        key = re.sub(r"[^a-z0-9\-]+", "-", (name or "").strip().lower()).strip("-")
+        if not key or len(key) > 48:
+            raise ValueError("Workflow name must be 1-48 lowercase letters, numbers, or hyphens.")
+        if not isinstance(steps, list) or not steps:
+            raise ValueError("Workflow must contain at least one step.")
+        assert_no_plain_secrets({"saved_workflows": {key: steps}})
+        with self._lock:
+            wf = self._data.setdefault("saved_workflows", {})
+            if not isinstance(wf, dict):
+                wf = {}
+                self._data["saved_workflows"] = wf
+            wf[key] = copy.deepcopy(steps)
+            self.save()
+        return key
+
+    def delete_workflow(self, name: str) -> bool:
+        key = re.sub(r"[^a-z0-9\-]+", "-", (name or "").strip().lower()).strip("-")
+        with self._lock:
+            wf = self._data.get("saved_workflows")
+            if isinstance(wf, dict) and key in wf:
+                del wf[key]
+                self.save()
+                return True
+            return False

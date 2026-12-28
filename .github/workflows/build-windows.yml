@@ -25,65 +25,100 @@ jobs:
         shell: pwsh
         run: ./build_exe.ps1
 
-      - name: Report dist\VOID-X contents and sizes
+      - name: Report dist\VOID-X contents and exact sizes
+        id: sizes
         shell: pwsh
         run: |
           $exe = Get-Item "dist\VOID-X\VOID-X.exe"
-          $total = (Get-ChildItem "dist\VOID-X" -Recurse | Measure-Object -Property Length -Sum).Sum
+          $totalBytes = (Get-ChildItem "dist\VOID-X" -Recurse -File | Measure-Object -Property Length -Sum).Sum
+          $internalBytes = (Get-ChildItem "dist\VOID-X\_internal" -Recurse -File | Measure-Object -Property Length -Sum).Sum
+          $pwBytes = if (Test-Path "dist\VOID-X\ms-playwright") {
+            (Get-ChildItem "dist\VOID-X\ms-playwright" -Recurse -File | Measure-Object -Property Length -Sum).Sum
+          } else { 0 }
+
+          $totalMB = [math]::Round($totalBytes / 1MB, 2)
+          $totalGB = [math]::Round($totalBytes / 1GB, 2)
           Write-Host ("VOID-X.exe size: {0:N2} MB" -f ($exe.Length / 1MB))
-          Write-Host ("Total dist\VOID-X folder size: {0:N2} MB" -f ($total / 1MB))
+          Write-Host ("_internal\ size: {0:N2} MB" -f ($internalBytes / 1MB))
+          Write-Host ("ms-playwright\ size: {0:N2} MB" -f ($pwBytes / 1MB))
+          Write-Host ("Total dist\VOID-X UNZIPPED size: {0:N2} MB ({1:N2} GB, {2} bytes)" -f $totalMB, $totalGB, $totalBytes)
           Get-ChildItem "dist\VOID-X" | Select-Object Name, Length | Format-Table -AutoSize
 
+          "unzipped_mb=$totalMB" >> $env:GITHUB_OUTPUT
+          "unzipped_gb=$totalGB" >> $env:GITHUB_OUTPUT
+          "unzipped_bytes=$totalBytes" >> $env:GITHUB_OUTPUT
+
       - name: Zip VOID-X --onedir output folder
+        id: zip
         shell: pwsh
         run: |
-          $tag = "v3.3.1"
+          $tag = "v4.0.0"
           $zipName = "VOID-X-$tag-windows-onedir.zip"
           Set-Location dist
-          7z a -tzip -mx=1 "..\$zipName" VOID-X
+          7z a -tzip -mx=7 "..\$zipName" VOID-X
           Set-Location ..
           $zip = Get-Item $zipName
-          Write-Host ("ZIP size ({0}): {1:N2} MB" -f $zipName, ($zip.Length / 1MB))
+          $zipMB = [math]::Round($zip.Length / 1MB, 2)
+          Write-Host ("ZIP size ({0}): {1:N2} MB ({2} bytes)" -f $zipName, $zipMB, $zip.Length)
+          "zip_mb=$zipMB" >> $env:GITHUB_OUTPUT
+          "zip_bytes=$($zip.Length)" >> $env:GITHUB_OUTPUT
 
       - name: Upload VOID-X Windows EXE artifact
         uses: actions/upload-artifact@v4
         with:
-          name: VOID-X-v3.3.1-windows-exe
-          path: VOID-X-v3.3.1-windows-onedir.zip
+          name: VOID-X-v4.0.0-windows-exe
+          path: VOID-X-v4.0.0-windows-onedir.zip
           retention-days: 30
 
-      - name: Publish easy 1-click ZIP download to GitHub Release v3.3.1
+      - name: Publish easy 1-click ZIP download to GitHub Release v4.0.0
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "v3.3.1"
+          $tag = "v4.0.0"
           $zipName = "VOID-X-$tag-windows-onedir.zip"
-          $notes = @'
-          ## ⬇️ Easy 1-Click Windows ZIP Download (v3.3.1) 👇👇
+          $zipMB = "${{ steps.zip.outputs.zip_mb }}"
+          $unzipMB = "${{ steps.sizes.outputs.unzipped_mb }}"
+          $unzipGB = "${{ steps.sizes.outputs.unzipped_gb }}"
+          $notes = @"
+          ## Easy 1-Click Windows ZIP Download ($tag — OpenSky-Hybrid Edition)
 
-          👉 **Click `VOID-X-v3.3.1-windows-onedir.zip` under `Assets` below to download directly!**
+          **Click ``$zipName`` under ``Assets`` below to download directly!**
+
+          | Metric | Exact Size |
+          | --- | --- |
+          | **Download ZIP (``$zipName``)** | **$zipMB MB** |
+          | **Unzipped Folder (``VOID-X\``)** | **$unzipMB MB ($unzipGB GB)** |
+
+          ### What's New in v4.0.0 (OpenSky-Hybrid Upgrade)
+          - **Atomic ``EpochManager``** (inspired by ``saadkamal/opensky``): bumps ``epoch_id`` on Stop, ``Esc``, ``Ctrl+Alt+X``, or a new command — drops stale in-flight replies and aborts mid-sleep/backoff/PowerShell immediately
+          - **Windows UI Automation Fast-Path (``uia_click``)**: sanitized foreground control inspection (``clean_control_name``), overlap hit-testing, and direct control invoke without screenshot round-trip
+          - **Transparent Click-Through QML Screen Overlay (``overlay.qml``)**: numbered element badges (``#`` button, 1–48) & edge-clamped callout labels (``overlay_label``)
+          - **Saved Local Workflows (``run_workflow``)**: OpenSky-inspired safe macro compiler with ``{{param}}`` field binding, full batch Gatekeeper validation, and Settings Tab 5 editor
+          - **Hardened Zero-Trust Gatekeeper & Browser URL Validation**: blocks untrusted ``uia_click``/``run_workflow``, rejects ``javascript:``/``file:``/``data:`` URLs, preserves immutable 5-tab full Chromium relaunch
+          - **Optimized Packaging**: excludes unused Qt modules and duplicate ``chromium_headless_shell`` while keeping full Chromium + ``--headless=new`` support
+          - **Keeps all v3.3.1 improvements**: ``/v1/models`` & ``/chat/completions`` normalization, live endpoint preview, fetched models dropdown, first-run provider prompt
 
           ### Quick Start
-          1. Download **`VOID-X-v3.3.1-windows-onedir.zip`** below 👇👇
-          2. Right-click → **Extract All**
-          3. Open the extracted **`VOID-X\`** folder and double-click **`VOID-X.exe`** *(keep all files together inside that folder)*
+          1. Download **``$zipName``** below
+          2. Right-click -> **Extract All**
+          3. Open the extracted **``VOID-X\``** folder and double-click **``VOID-X.exe``** *(keep ``_internal\``, ``ms-playwright\``, and ``config.json`` together inside the same folder)*
 
           ### Private Access
-          - This repository and release are **PRIVATE** — only `rupakdutta0` can view or download.
-          '@
+          - This repository and release are **PRIVATE** — only ``rupakdutta0`` can view or download.
+          "@
           $notes = ($notes -split "`n" | ForEach-Object { $_.TrimStart() }) -join "`n"
           $exists = $false
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) { $exists = $true }
           if (-not $exists) {
             gh release create $tag $zipName `
-              --title "VOID-X $tag — Windows EXE Bundle (Easy ZIP Download)" `
+              --title "VOID-X $tag (OpenSky-Hybrid) — Windows EXE Bundle" `
               --notes $notes `
               --latest
           } else {
             gh release edit $tag `
-              --title "VOID-X $tag — Windows EXE Bundle (Easy ZIP Download)" `
+              --title "VOID-X $tag (OpenSky-Hybrid) — Windows EXE Bundle" `
               --notes $notes `
               --latest
             gh release upload $tag $zipName --clobber

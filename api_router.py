@@ -343,16 +343,22 @@ class APIRouter:
         screen_hint: str = "",
         requested_tier: str | None = None,
         stop_event: threading.Event | None = None,
+        epoch_manager: Any | None = None,
+        epoch_token: Any | None = None,
     ) -> RouteResult:
-        """Route a VL call with <0.1s failover and abortable 1s-64s 429 backoff."""
+        """Route a VL call with <0.1s failover, epoch guard, and abortable 1s-64s 429 backoff."""
         stop = stop_event or threading.Event()
+
+        def _aborted() -> bool:
+            return stop.is_set() or (epoch_manager is not None and epoch_manager.is_stale(epoch_token))
+
         req_tier = requested_tier or str(self.config_store.get("active_tier", "Auto"))
         target_tier = self.resolve_tier(req_tier, user_command, screen_hint)
         backoff_idx = 0
 
         while True:
-            if stop.is_set():
-                raise RouterAbortedError("Emergency Stop triggered during API routing.")
+            if _aborted():
+                raise RouterAbortedError("Emergency Stop / Epoch bump triggered during API routing.")
 
             candidates = self.get_candidates(target_tier)
             if not candidates:
@@ -363,8 +369,8 @@ class APIRouter:
             all_rate_limited = True
             last_error = ""
             for provider in candidates:
-                if stop.is_set():
-                    raise RouterAbortedError("Emergency Stop triggered before provider call.")
+                if _aborted():
+                    raise RouterAbortedError("Emergency Stop / Epoch bump triggered before provider call.")
 
                 pid = str(provider.get("id", ""))
                 pname = str(provider.get("provider_name", pid))
@@ -390,6 +396,9 @@ class APIRouter:
                 )
 
                 resp = self.caller(provider, api_key, messages, effective_max_out)
+                # OpenSky Epoch pattern: drop stale reply immediately if epoch changed mid-flight
+                if _aborted():
+                    raise RouterAbortedError("Stale epoch — dropped in-flight model reply.")
                 if 200 <= resp.status_code < 300:
                     self.active_backoff_sec = 0
                     self.config_store.set_provider_status("vl", pid, "ok")
@@ -453,10 +462,15 @@ class APIRouter:
                         "message": f"All APIs hit 429 — retrying in {delay}s",
                     }
                 )
-                interrupted = self._sleep_fn(delay, stop)
-                if interrupted or stop.is_set():
+                if epoch_manager is not None and self._sleep_fn == self._interruptible_sleep:
+                    interrupted = epoch_manager.wait_interruptible(
+                        delay, epoch_token, stop_event=stop, slice_sec=0.05
+                    )
+                else:
+                    interrupted = self._sleep_fn(delay, stop)
+                if interrupted or _aborted():
                     self.active_backoff_sec = 0
-                    raise RouterAbortedError("Emergency Stop aborted 429 backoff countdown.")
+                    raise RouterAbortedError("Emergency Stop / Epoch bump aborted 429 backoff countdown.")
                 continue
 
             raise AllProvidersUnavailableError(

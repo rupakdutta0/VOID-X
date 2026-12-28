@@ -161,8 +161,18 @@ class ActionGatekeeper:
                     "BLOCK",
                     "Zero-Trust hard block: prompt-injection signature detected in action payload.",
                 )
-            # Even generic clicks/types explicitly marked from untrusted content are blocked
-            if act in ("click", "double_click", "right_click", "drag", "type", "hotkey", "browser_act"):
+            # Even generic clicks/types/workflows explicitly marked from untrusted content are blocked
+            if act in (
+                "click",
+                "double_click",
+                "right_click",
+                "drag",
+                "type",
+                "hotkey",
+                "browser_act",
+                "uia_click",
+                "run_workflow",
+            ):
                 return GatekeeperDecision(
                     "BLOCK",
                     "Zero-Trust hard block: external untrusted data may not drive actions directly.",
@@ -193,7 +203,7 @@ class ActionGatekeeper:
                 f"Approval required for action '{act}': {action.get('reason', serialized[:140])}",
             )
 
-        if act in ("browser_act", "type", "click") and _EXTERNAL_COMM_OR_PAY_RE.search(
+        if act in ("browser_act", "type", "click", "uia_click") and _EXTERNAL_COMM_OR_PAY_RE.search(
             str(action.get("intent", "") or action.get("label", ""))
         ):
             return GatekeeperDecision(
@@ -256,7 +266,7 @@ def _terminate_process_tree(pid: int) -> None:
 
 
 class ActionExecutor:
-    """Interruptible desktop & PowerShell executor guarded by ActionGatekeeper."""
+    """Interruptible desktop & PowerShell executor guarded by ActionGatekeeper + EpochManager."""
 
     def __init__(
         self,
@@ -266,6 +276,10 @@ class ActionExecutor:
         approval_callback: Callable[[str], bool] | None = None,
         browser_engine: Any | None = None,
         stop_event: threading.Event | None = None,
+        epoch_manager: Any | None = None,
+        uia_inspector: Any | None = None,
+        overlay_callback: Callable[[dict[str, Any]], None] | None = None,
+        workflow_loader: Callable[[str], list[dict[str, Any]] | None] | None = None,
         dry_run: bool = False,
     ) -> None:
         self.vault = vault
@@ -273,6 +287,10 @@ class ActionExecutor:
         self.approval_callback = approval_callback
         self.browser_engine = browser_engine
         self.stop_event = stop_event or threading.Event()
+        self.epoch_manager = epoch_manager
+        self.uia_inspector = uia_inspector
+        self.overlay_callback = overlay_callback
+        self.workflow_loader = workflow_loader
         self.dry_run = dry_run
         self._active_proc_lock = threading.Lock()
         self._active_proc_pid: int | None = None
@@ -284,6 +302,18 @@ class ActionExecutor:
             pid = self._active_proc_pid
         if pid is not None:
             _terminate_process_tree(pid)
+        if self.overlay_callback is not None:
+            try:
+                self.overlay_callback({"mode": "clear"})
+            except Exception:
+                pass
+
+    def _is_cancelled(self, epoch_token: Any | None = None) -> bool:
+        if self.stop_event.is_set():
+            return True
+        if self.epoch_manager is not None and self.epoch_manager.is_stale(epoch_token):
+            return True
+        return False
 
     def execute(
         self,
@@ -291,9 +321,10 @@ class ActionExecutor:
         *,
         origin: str = "user",
         allowed_domains: set[str] | None = None,
+        epoch_token: Any | None = None,
     ) -> ExecutionResult:
-        if self.stop_event.is_set():
-            return ExecutionResult(False, "aborted", "Emergency Stop active — action aborted.")
+        if self._is_cancelled(epoch_token):
+            return ExecutionResult(False, "aborted", "Cancelled/stale epoch — action dropped before input.")
 
         decision = ActionGatekeeper.evaluate(
             action, origin=origin, allowed_domains=allowed_domains
@@ -313,6 +344,9 @@ class ActionExecutor:
             )
             if not approved:
                 return ExecutionResult(False, "denied", "User denied approval for this action.")
+            # Recheck epoch immediately after approval wait before sending input
+            if self._is_cancelled(epoch_token):
+                return ExecutionResult(False, "aborted", "Epoch changed during approval wait — action aborted.")
 
         act = str(action["action"])
         self.logger.log("EXECUTE", {"action": action, "origin": origin})
@@ -322,28 +356,59 @@ class ActionExecutor:
         if act == "ask_user":
             return ExecutionResult(True, "ask_user", str(action.get("question", "Input required.")))
         if act == "wait":
-            return self._interruptible_wait(float(action.get("seconds", 1.0)), "wait")
+            return self._interruptible_wait(float(action.get("seconds", 1.0)), "wait", epoch_token=epoch_token)
         if act == "smart_wait":
             est = float(action.get("estimated_remaining_sec", 30.0))
             chunk = calculate_smart_wait(est)
-            return self._interruptible_wait(float(chunk), f"smart_wait (T/2={chunk}s)")
+            return self._interruptible_wait(float(chunk), f"smart_wait (T/2={chunk}s)", epoch_token=epoch_token)
         if act == "powershell":
-            return self._run_powershell(str(action.get("command", "")), float(action.get("timeout_sec", 120)))
+            return self._run_powershell(
+                str(action.get("command", "")),
+                float(action.get("timeout_sec", 120)),
+                epoch_token=epoch_token,
+            )
         if act in ("browser_open", "browser_read", "browser_act"):
-            return self._run_browser(act, action)
-        return self._run_desktop_ui(act, action)
+            return self._run_browser(act, action, epoch_token=epoch_token)
+        if act == "uia_click":
+            return self._run_uia_click(action, epoch_token=epoch_token)
+        if act == "overlay_label":
+            return self._run_overlay_label(action, epoch_token=epoch_token)
+        if act == "run_workflow":
+            return self._run_workflow(action, origin=origin, allowed_domains=allowed_domains, epoch_token=epoch_token)
+        return self._run_desktop_ui(act, action, epoch_token=epoch_token)
 
-    def _interruptible_wait(self, seconds: float, label: str) -> ExecutionResult:
+    def _interruptible_wait(
+        self,
+        seconds: float,
+        label: str,
+        *,
+        epoch_token: Any | None = None,
+    ) -> ExecutionResult:
+        if self.epoch_manager is not None:
+            interrupted = self.epoch_manager.wait_interruptible(
+                seconds, epoch_token, stop_event=self.stop_event, slice_sec=0.05
+            )
+            if interrupted:
+                return ExecutionResult(False, "aborted", f"Emergency Stop/Epoch aborted {label}.")
+            return ExecutionResult(True, "ok", f"Completed {label} ({seconds:.1f}s).")
         end = time.monotonic() + max(0.0, seconds)
         while time.monotonic() < end:
             remaining = end - time.monotonic()
-            if self.stop_event.wait(timeout=min(0.1, remaining)):
+            if self.stop_event.wait(timeout=min(0.05, remaining)):
                 return ExecutionResult(False, "aborted", f"Emergency Stop aborted {label}.")
         return ExecutionResult(True, "ok", f"Completed {label} ({seconds:.1f}s).")
 
-    def _run_powershell(self, command: str, timeout_sec: float) -> ExecutionResult:
+    def _run_powershell(
+        self,
+        command: str,
+        timeout_sec: float,
+        *,
+        epoch_token: Any | None = None,
+    ) -> ExecutionResult:
         if not command.strip():
             return ExecutionResult(False, "error", "Empty PowerShell command.")
+        if self._is_cancelled(epoch_token):
+            return ExecutionResult(False, "aborted", "Cancelled before PowerShell launch.")
         if self.dry_run:
             return ExecutionResult(True, "ok", f"[DRY-RUN] PowerShell: {command}")
 
@@ -364,9 +429,9 @@ class ActionExecutor:
         deadline = time.monotonic() + max(1.0, timeout_sec)
         try:
             while proc.poll() is None:
-                if self.stop_event.is_set():
+                if self._is_cancelled(epoch_token):
                     _terminate_process_tree(proc.pid)
-                    return ExecutionResult(False, "aborted", "Emergency Stop terminated PowerShell command.")
+                    return ExecutionResult(False, "aborted", "Emergency Stop/Epoch terminated PowerShell command.")
                 if time.monotonic() >= deadline:
                     _terminate_process_tree(proc.pid)
                     return ExecutionResult(False, "error", f"PowerShell timed out after {timeout_sec}s.")
@@ -384,7 +449,15 @@ class ActionExecutor:
             with self._active_proc_lock:
                 self._active_proc_pid = None
 
-    def _run_browser(self, act: str, action: dict[str, Any]) -> ExecutionResult:
+    def _run_browser(
+        self,
+        act: str,
+        action: dict[str, Any],
+        *,
+        epoch_token: Any | None = None,
+    ) -> ExecutionResult:
+        if self._is_cancelled(epoch_token):
+            return ExecutionResult(False, "aborted", "Cancelled before browser action.")
         if self.browser_engine is None:
             return ExecutionResult(False, "error", "Browser engine is not initialized.")
         if act == "browser_open":
@@ -396,7 +469,172 @@ class ActionExecutor:
         res = self.browser_engine.perform_action(action)
         return ExecutionResult(True, "ok", "Browser action executed.", res)
 
-    def _run_desktop_ui(self, act: str, action: dict[str, Any]) -> ExecutionResult:
+    def _run_uia_click(
+        self,
+        action: dict[str, Any],
+        *,
+        epoch_token: Any | None = None,
+    ) -> ExecutionResult:
+        """Fast local Windows UI Automation click with fresh target & epoch verification."""
+        if self._is_cancelled(epoch_token):
+            return ExecutionResult(False, "aborted", "Cancelled before uia_click.")
+        if self.uia_inspector is None:
+            return ExecutionResult(False, "error", "UIA fast-path inspector is not available.")
+
+        ref = action.get("ref")
+        label = action.get("label") or action.get("name")
+        role = action.get("role")
+        target = self.uia_inspector.resolve_target(
+            ref=str(ref) if ref else None,
+            label=str(label) if label else None,
+            role=str(role) if role else None,
+            number=int(action["number"]) if "number" in action and action["number"] is not None else None,
+        )
+        if target is None:
+            # Refresh snapshot once before failing
+            self.uia_inspector.snapshot_controls()
+            target = self.uia_inspector.resolve_target(
+                ref=str(ref) if ref else None,
+                label=str(label) if label else None,
+                role=str(role) if role else None,
+            )
+        if target is None:
+            return ExecutionResult(False, "error", f"No unambiguous UIA control matched {label or ref!r}.")
+
+        if self._is_cancelled(epoch_token):
+            return ExecutionResult(False, "aborted", "Cancelled before uia_click dispatch.")
+
+        if self.dry_run:
+            return ExecutionResult(
+                True,
+                "ok",
+                f"[DRY-RUN] uia_click '{target.name}' ({target.role}) at ({target.center_x}, {target.center_y})",
+                {"ref": target.ref, "role": target.role, "x": target.center_x, "y": target.center_y},
+            )
+
+        clicked = self.uia_inspector.click_control(
+            target,
+            verify_fresh=True,
+            epoch_manager=self.epoch_manager,
+            epoch_token=epoch_token,
+        )
+        if not clicked:
+            return ExecutionResult(
+                False,
+                "error",
+                f"UIA target '{target.name}' changed, became stale, or could not be invoked.",
+            )
+        return ExecutionResult(
+            True,
+            "ok",
+            f"UIA fast-path clicked '{target.name}' ({target.role}).",
+            {"ref": target.ref, "role": target.role, "x": target.center_x, "y": target.center_y},
+        )
+
+    def _run_overlay_label(
+        self,
+        action: dict[str, Any],
+        *,
+        epoch_token: Any | None = None,
+    ) -> ExecutionResult:
+        """Display temporary click-through QML callout labels or numbered UI markers."""
+        if self._is_cancelled(epoch_token):
+            return ExecutionResult(False, "aborted", "Cancelled before overlay_label.")
+        mode = str(action.get("mode", "callout")).strip().lower()
+        if mode == "clear":
+            if self.overlay_callback:
+                self.overlay_callback({"mode": "clear"})
+            return ExecutionResult(True, "ok", "Overlay cleared.")
+
+        extra = self.vault.get_known_secret_values() if self.vault else ()
+        safe_text = sanitize_secrets(str(action.get("text") or action.get("label") or ""), extra)[:120]
+        payload: dict[str, Any] = {
+            "mode": mode,
+            "x": action.get("x", 0),
+            "y": action.get("y", 0),
+            "w": action.get("w", 0),
+            "h": action.get("h", 0),
+            "text": safe_text,
+            "kind": str(action.get("kind", "label")),
+            "ttl_ms": int(max(1000, min(60000, int(action.get("ttl_ms", 20000))))),
+        }
+        if self.overlay_callback:
+            self.overlay_callback(payload)
+        return ExecutionResult(True, "ok", f"Overlay updated ({mode}): {safe_text or 'markers'}.", payload)
+
+    def _run_workflow(
+        self,
+        action: dict[str, Any],
+        *,
+        origin: str = "user",
+        allowed_domains: set[str] | None = None,
+        epoch_token: Any | None = None,
+    ) -> ExecutionResult:
+        """Validate entire saved local workflow batch, then execute step-by-step."""
+        from workflow_manager import bind_workflow_inputs
+
+        if self._is_cancelled(epoch_token):
+            return ExecutionResult(False, "aborted", "Cancelled before run_workflow.")
+
+        raw_steps = action.get("steps")
+        wf_name = str(action.get("name", "")).strip()
+        if raw_steps is None:
+            if not wf_name or self.workflow_loader is None:
+                return ExecutionResult(False, "error", f"Workflow '{wf_name}' not found or loader unavailable.")
+            raw_steps = self.workflow_loader(wf_name)
+            if not raw_steps:
+                return ExecutionResult(False, "error", f"Saved workflow '{wf_name}' not found.")
+
+        inputs = action.get("inputs") if isinstance(action.get("inputs"), dict) else {}
+        try:
+            bound_steps = bind_workflow_inputs(raw_steps, inputs)
+        except ValueError as exc:
+            return ExecutionResult(False, "error", f"Workflow validation failed: {exc}")
+
+        # OpenSky rule: validate the entire batch before executing step 1
+        for idx, step in enumerate(bound_steps):
+            decision = ActionGatekeeper.evaluate(step, origin=origin, allowed_domains=allowed_domains)
+            if decision.status == "BLOCK":
+                return ExecutionResult(
+                    False,
+                    "blocked",
+                    f"Workflow step {idx + 1} blocked by Zero-Trust Gatekeeper: {decision.reason}",
+                )
+
+        executed = 0
+        for idx, step in enumerate(bound_steps):
+            if self._is_cancelled(epoch_token):
+                return ExecutionResult(
+                    False,
+                    "aborted",
+                    f"Workflow '{wf_name or 'inline'}' aborted before step {idx + 1}.",
+                )
+            res = self.execute(step, origin=origin, allowed_domains=allowed_domains, epoch_token=epoch_token)
+            if not res.ok:
+                return ExecutionResult(
+                    False,
+                    res.status,
+                    f"Workflow step {idx + 1}/{len(bound_steps)} stopped: {res.message}",
+                    {"executed_steps": executed, "total_steps": len(bound_steps)},
+                )
+            executed += 1
+
+        return ExecutionResult(
+            True,
+            "ok",
+            f"Workflow '{wf_name or 'inline'}' completed ({executed}/{len(bound_steps)} steps).",
+            {"executed_steps": executed, "total_steps": len(bound_steps)},
+        )
+
+    def _run_desktop_ui(
+        self,
+        act: str,
+        action: dict[str, Any],
+        *,
+        epoch_token: Any | None = None,
+    ) -> ExecutionResult:
+        if self._is_cancelled(epoch_token):
+            return ExecutionResult(False, "aborted", f"Cancelled before UI action '{act}'.")
         if self.dry_run:
             return ExecutionResult(True, "ok", f"[DRY-RUN] UI action {act}: {action}")
         import pyautogui
