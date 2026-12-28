@@ -1,0 +1,31 @@
+# Local configuration (may contain provider metadata)
+config.json
+
+# Virtual environments
+venv/
+.venv/
+env/
+
+# Secret / key files
+*.key
+*.pem
+.env
+.env.*
+
+# Build and packaging outputs
+build/
+dist/
+*.spec.bak
+
+# Python cache
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.coverage
+
+# Runtime logs and temporary artifacts
+logs/
+*.log
+voidx-temp/
+voidx-imp/

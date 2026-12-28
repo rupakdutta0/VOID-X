@@ -1,0 +1,48 @@
+name: Build VOID-X Windows EXE
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run build_exe.ps1
+        shell: pwsh
+        run: ./build_exe.ps1
+
+      - name: Report dist\VOID-X contents and sizes
+        shell: pwsh
+        run: |
+          $exe = Get-Item "dist\VOID-X\VOID-X.exe"
+          $total = (Get-ChildItem "dist\VOID-X" -Recurse | Measure-Object -Property Length -Sum).Sum
+          Write-Host ("VOID-X.exe size: {0:N2} MB" -f ($exe.Length / 1MB))
+          Write-Host ("Total dist\VOID-X folder size: {0:N2} MB" -f ($total / 1MB))
+          Get-ChildItem "dist\VOID-X" | Select-Object Name, Length | Format-Table -AutoSize
+
+      - name: Zip VOID-X --onedir output folder
+        shell: pwsh
+        run: |
+          Set-Location dist
+          7z a -tzip -mx=1 ..\VOID-X-windows-onedir.zip VOID-X
+          Set-Location ..
+          $zip = Get-Item "VOID-X-windows-onedir.zip"
+          Write-Host ("ZIP size: {0:N2} MB" -f ($zip.Length / 1MB))
+
+      - name: Upload VOID-X Windows EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VOID-X-windows-exe
+          path: VOID-X-windows-onedir.zip
+          retention-days: 30

@@ -1,0 +1,112 @@
+{
+  "app_version": "3.3.0",
+  "language": "en",
+  "active_tier": "Auto",
+  "vl_providers": [
+    {
+      "id": "ollama-local-vl",
+      "provider_name": "Localhost Ollama (VL)",
+      "api_protocol": "openai_compatible",
+      "base_url": "http://localhost:11434/v1",
+      "model_name": "qwen2.5vl:7b",
+      "model_locked": false,
+      "api_key_ref": "",
+      "requires_api_key": false,
+      "tier_tags": ["Fast", "Normal"],
+      "temperature": 0.1,
+      "detected_max_output_tokens": 16384,
+      "max_output_tokens": 16384,
+      "timeout_sec": 60,
+      "custom_headers": {},
+      "enabled": false,
+      "status": "untested"
+    },
+    {
+      "id": "openrouter-vl",
+      "provider_name": "OpenRouter",
+      "api_protocol": "openai_compatible",
+      "base_url": "https://openrouter.ai/api/v1",
+      "model_name": "google/gemini-2.5-flash",
+      "model_locked": false,
+      "api_key_ref": "keyring://voidx/vl_openrouter_api_key",
+      "requires_api_key": true,
+      "tier_tags": ["Fast", "Normal", "Moderate", "Ultra", "Max"],
+      "temperature": 0.1,
+      "detected_max_output_tokens": 65536,
+      "max_output_tokens": 65536,
+      "timeout_sec": 90,
+      "custom_headers": {
+        "X-Title": "VOID-X Desktop Agent"
+      },
+      "enabled": false,
+      "status": "untested"
+    },
+    {
+      "id": "nvidia-nim-vl",
+      "provider_name": "NVIDIA NIM",
+      "api_protocol": "openai_compatible",
+      "base_url": "https://integrate.api.nvidia.com/v1",
+      "model_name": "meta/llama-3.2-90b-vision-instruct",
+      "model_locked": false,
+      "api_key_ref": "keyring://voidx/vl_nvidia_nim_api_key",
+      "requires_api_key": true,
+      "tier_tags": ["Moderate", "Ultra", "Max"],
+      "temperature": 0.1,
+      "detected_max_output_tokens": 16384,
+      "max_output_tokens": 16384,
+      "timeout_sec": 90,
+      "custom_headers": {},
+      "enabled": false,
+      "status": "untested"
+    }
+  ],
+  "stt_providers": [
+    {
+      "id": "groq-stt",
+      "provider_name": "Groq Whisper",
+      "api_protocol": "openai_audio",
+      "base_url": "https://api.groq.com/openai/v1",
+      "model_name": "whisper-large-v3-turbo",
+      "model_locked": false,
+      "api_key_ref": "keyring://voidx/stt_groq_api_key",
+      "requires_api_key": true,
+      "timeout_sec": 45,
+      "custom_headers": {},
+      "enabled": false,
+      "status": "untested"
+    },
+    {
+      "id": "local-whisper-stt",
+      "provider_name": "Localhost Whisper Server",
+      "api_protocol": "openai_audio",
+      "base_url": "http://localhost:8000/v1",
+      "model_name": "whisper-1",
+      "model_locked": false,
+      "api_key_ref": "",
+      "requires_api_key": false,
+      "timeout_sec": 45,
+      "custom_headers": {},
+      "enabled": false,
+      "status": "untested"
+    }
+  ],
+  "prompts": {
+    "vl_master_prompt": "",
+    "stt_hint": ""
+  },
+  "capture": {
+    "max_width_px": 1280,
+    "image_format": "JPEG",
+    "jpeg_quality": 82,
+    "dpi_scaling_enabled": true
+  },
+  "hotkeys": {
+    "wake_ptt": "Ctrl+Space",
+    "emergency_stop": "Ctrl+Alt+X"
+  },
+  "ui": {
+    "always_on_top": true,
+    "opacity": 0.96,
+    "show_browser_panel": false
+  }
+}
