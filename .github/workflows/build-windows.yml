@@ -5,6 +5,9 @@ on:
   push:
     branches: [ main, master ]
 
+permissions:
+  contents: write
+
 jobs:
   build-windows:
     runs-on: windows-latest
@@ -46,3 +49,39 @@ jobs:
           name: VOID-X-windows-exe
           path: VOID-X-windows-onedir.zip
           retention-days: 30
+
+      - name: Publish easy 1-click ZIP download to GitHub Release v3.3.0
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v3.3.0"
+          $notes = @'
+          ## ⬇️ Easy 1-Click Windows ZIP Download 👇👇
+
+          👉 **Click `VOID-X-windows-onedir.zip` under `Assets` below to download directly!**
+
+          ### Quick Start
+          1. Download **`VOID-X-windows-onedir.zip`** below 👇👇
+          2. Right-click → **Extract All**
+          3. Open the extracted **`VOID-X\`** folder and double-click **`VOID-X.exe`** *(keep all files together inside that folder)*
+
+          ### Private Access
+          - This repository and release are **PRIVATE** — only `rupakdutta0` can view or download.
+          '@
+          $notes = ($notes -split "`n" | ForEach-Object { $_.TrimStart() }) -join "`n"
+          $exists = $false
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) { $exists = $true }
+          if (-not $exists) {
+            gh release create $tag VOID-X-windows-onedir.zip `
+              --title "VOID-X v3.3.0 — Windows EXE Bundle (Easy ZIP Download)" `
+              --notes $notes `
+              --latest
+          } else {
+            gh release edit $tag `
+              --title "VOID-X v3.3.0 — Windows EXE Bundle (Easy ZIP Download)" `
+              --notes $notes `
+              --latest
+            gh release upload $tag VOID-X-windows-onedir.zip --clobber
+          }

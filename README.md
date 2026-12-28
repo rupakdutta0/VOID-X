@@ -1,8 +1,28 @@
 # VOID-X v3.3 — Windows Desktop AI Agent (Option B Lightweight)
 
-100% clean-room, English-language implementation of the **VOID-X v3.3 (Option B Lightweight — Anti-Gravity Edition)** blueprint.
+> 🔒 **Private Repository:** Only accessible to you (`rupakdutta0`).
+
+---
+
+## ⬇️ Easy 1-Click Windows ZIP Download 👇👇
+
+| Option | Direct Download Link | Notes |
+| --- | --- | --- |
+| **GitHub Release (Recommended)** | 👉 **[Download `VOID-X-windows-onedir.zip` (v3.3.0)](https://github.com/rupakdutta0/VOID-X/releases/tag/v3.3.0)** 👈 | Click **`VOID-X-windows-onedir.zip`** under **Assets** |
+| **Direct Release Asset** | 👉 **[Direct ZIP Download](https://github.com/rupakdutta0/VOID-X/releases/download/v3.3.0/VOID-X-windows-onedir.zip)** 👈 | Instant 1-click download while signed into GitHub |
+| **Google Drive Mirror** | 👉 **[Download from Google Drive](https://drive.google.com/file/d/1ueku62NC2bj2kQQaCksPsz6Y9bsiPRbp/view)** 👈 | **739.5 MB** ZIP (extracts to **1.68 GB** `VOID-X\` folder) |
+
+### How to Run on Windows 👇👇
+1. Download **`VOID-X-windows-onedir.zip`** from any link above ⬆️
+2. Right-click → **Extract All**
+3. Open the extracted **`VOID-X\`** folder and double-click **`VOID-X.exe`** *(keep `_internal\`, `ms-playwright\`, and `config.json` together inside the same folder)*
+4. On first launch, open **Settings → VL Pool / STT Pool** and add your provider & API key *(keys are stored securely in Windows Credential Manager via `keyring`, never in plain text)*
+
+---
 
 ## Architecture Overview
+
+100% clean-room, English-language implementation of the **VOID-X v3.3 (Option B Lightweight — Anti-Gravity Edition)** blueprint.
 
 | Module | Responsibility |
 | --- | --- |
@@ -18,7 +38,7 @@
 | `agent_orchestrator.py` | Unbounded multi-hour execution loop (no 30-step or 3-fail cutoff), post-action verification, login/2FA/CAPTCHA pause |
 | `ui_window.py` + `orb.qml` | PySide6 + QML always-on-top floating bar, Siri-style animated AI Orb (`Idle`, `Listening`, `Thinking`, `Speaking`), Custom Provider Modal, 5-tab Settings with inline `Test` buttons & permanent `Reset to Default Master Prompt` |
 | `build_exe.ps1` | Windows PyInstaller `--noconsole --onedir --name VOID-X` packaging script bundling `_internal\`, `orb.qml`, `assets\`, Playwright Chromium, and `config.json` |
-| `.github/workflows/build-windows.yml` | Ready-to-run GitHub Actions `windows-latest` workflow that builds `VOID-X.exe` automatically |
+| `.github/workflows/build-windows.yml` | GitHub Actions `windows-latest` workflow that builds `VOID-X.exe` and publishes the 1-click ZIP to Releases |
 
 ## Running Tests
 
@@ -26,25 +46,6 @@
 pip install -r requirements.txt
 pytest -v
 python main.py --self-test
-```
-
-## Building `VOID-X.exe` on Windows
-
-PyInstaller does **not** cross-compile native Windows `.exe` binaries from Linux. Build the final `dist\VOID-X\VOID-X.exe` folder using either method:
-
-1. **Directly on Windows (PowerShell):**
-   ```powershell
-   .\build_exe.ps1
-   ```
-   Output folder: `dist\VOID-X\` containing `VOID-X.exe`, `_internal\`, `orb.qml`, `assets\`, `ms-playwright\`, and `config.json`.
-
-2. **Via GitHub Actions (no local Windows Python setup required):**
-   Push this folder to a GitHub repository and run the **Build VOID-X Windows EXE** workflow (`.github/workflows/build-windows.yml`). Download `VOID-X-windows-exe` (`VOID-X-windows-onedir.zip`), extract it, and run `VOID-X.exe`.
-
-## Running From Source
-
-```bash
-python main.py
 ```
 
 ## License
