@@ -1,10 +1,10 @@
-# VOID-X — Windows Desktop AI Agent (`v5.0.1` Latest · OpenSky Fork)
+# VOID-X — Windows Desktop AI Agent (`v6.0.0` Latest · OpenSky Fork)
 
 > 🔒 **Private Repository:** Only accessible to you (`rupakdutta0`).
 >
-> ⚠️ **Attribution (`v5.0.1` / `v5.0.0` — NOT Built From Scratch):**
-> **VOID-X `v5.0.1`** (on branch [`v5-opensky-fork`](https://github.com/rupakdutta0/VOID-X/tree/v5-opensky-fork)) is a **direct Electron + JavaScript + C# fork** of [`saadkamal/opensky`](https://github.com/saadkamal/opensky) **v0.9.19** (commit `84ee4f2`, 28 Dec 2026, MIT License). Copyright (c) 2026 **Saad Kamal and Opensky contributors**; VOID-X modifications are also MIT licensed. See [`THIRD_PARTY_NOTICES.md`](https://github.com/rupakdutta0/VOID-X/blob/v5-opensky-fork/THIRD_PARTY_NOTICES.md).
-> *(Previous versions `v4.0.1`, `v4.0.0`, and `v3.3.1` remain intact on `main` and GitHub Releases as Python + PySide6 + QML builds.)*
+> ⚠️ **Attribution (`v6.0.0` / `v5.0.1` / `v5.0.0` — Built on OpenSky, NOT From Scratch):**
+> **VOID-X `v6.0.0`** (on branch [`v6-opensky-fork`](https://github.com/rupakdutta0/VOID-X/tree/v6-opensky-fork)) is a **direct Electron + JavaScript + C# fork** of [`saadkamal/opensky`](https://github.com/saadkamal/opensky) **v0.9.19** (commit `84ee4f2`, 28 Dec 2026, MIT License). Copyright (c) 2026 **Saad Kamal and Opensky contributors**; VOID-X modifications are also MIT licensed. See [`THIRD_PARTY_NOTICES.md`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/THIRD_PARTY_NOTICES.md).
+> *(All previous versions `v5.0.1`, `v5.0.0`, `v4.0.1`, `v4.0.0`, and `v3.3.1` remain completely intact on GitHub branches and Releases.)*
 
 ---
 
@@ -12,18 +12,19 @@
 
 | Option | Direct Download Link | Notes |
 | --- | --- | --- |
-| **Latest (`v5.0.1` — Bug Fixes & Hardening)** | 👉 **[Download `VOID-X-v5.0.1-win-x64.zip`](https://github.com/rupakdutta0/VOID-X/releases/tag/v5.0.1)** 👈 | **465.12 MB** ZIP (extracts to **1,080.01 MB / 1.05 GB**) — STT, AI Providers, 12k prompt, updates block, Gatekeeper & Playwright fixes (**NOT built from scratch**) |
-| **Direct ZIP (`v5.0.1`)** | 👉 **[Direct ZIP Download (`v5.0.1`)](https://github.com/rupakdutta0/VOID-X/releases/download/v5.0.1/VOID-X-v5.0.1-win-x64.zip)** 👈 | Instant 1-click download (`VOID-X.exe` **239.17 MB**, `ms-playwright\` **691.20 MB**, C# helper `opensky-controls.exe` included, no Whisper/llama weights) |
+| **Latest (`v6.0.0` — Complete PDF Build)** | 👉 **[Download `VOID-X-v6.0.0-win-x64.zip`](https://github.com/rupakdutta0/VOID-X/releases/tag/v6.0.0)** 👈 | **465.14 MB** ZIP (extracts to **1,080.10 MB / 1.05 GB**) — Exact 6-step API sequence, full wired UI (4-state Siri Orb, 5-Tier Pill, Globe, Status Bar, 5 Settings Tabs), DPAPI Secret Vault, Safe Workflows, Banking Auto-Pause & 4× test-verified |
+| **Direct ZIP (`v6.0.0`)** | 👉 **[Direct ZIP Download (`v6.0.0`)](https://github.com/rupakdutta0/VOID-X/releases/download/v6.0.0/VOID-X-v6.0.0-win-x64.zip)** 👈 | Instant 1-click download (`VOID-X.exe` **239.17 MB**, `ms-playwright\` **691.20 MB**, C# helper `opensky-controls.exe`, no Whisper/llama weights) — SHA-256: `a95a16ce60683f2676f379dfd20f2a3b2d3f34fd0cf286cc4574bd8879d931d7` |
+| **Previous Build (`v5.0.1` — Bug Fixes & Hardening)** | 👉 **[`VOID-X-v5.0.1-win-x64.zip`](https://github.com/rupakdutta0/VOID-X/releases/tag/v5.0.1)** 👈 | **465.12 MB** ZIP (extracts to **1,080.01 MB / 1.05 GB**) — Electron/JS/C# STT, AI Providers, 12k prompt, updates block, Gatekeeper & Playwright fixes |
 | **Previous Build (`v5.0.0` — OpenSky Fork)** | 👉 **[`VOID-X-v5.0.0-win-x64.zip`](https://github.com/rupakdutta0/VOID-X/releases/tag/v5.0.0)** 👈 | **465.12 MB** ZIP (extracts to **1,080.00 MB / 1.05 GB**) — Initial Electron + JS + C# OpenSky `84ee4f2` fork |
 | **Previous Build (`v4.0.1` — Python)** | 👉 **[`VOID-X-v4.0.1-windows-onedir.zip`](https://github.com/rupakdutta0/VOID-X/releases/tag/v4.0.1)** 👈 | **566.79 MB** ZIP (extracts to **1,358.71 MB / 1.33 GB**) — Python/PySide6 Providers & Voice STT Fix |
 | **Previous Build (`v4.0.0` — Python)** | 👉 **[`VOID-X-v4.0.0-windows-onedir.zip`](https://github.com/rupakdutta0/VOID-X/releases/tag/v4.0.0)** 👈 | **566.77 MB** ZIP (extracts to **1,358.70 MB / 1.33 GB**) — Python/PySide6 OpenSky-Hybrid |
 | **Previous Build (`v3.3.1` — Python)** | 👉 **[`VOID-X-v3.3.1-windows-onedir.zip`](https://github.com/rupakdutta0/VOID-X/releases/tag/v3.3.1)** 👈 | **739.46 MB** ZIP (extracts to **1,679.10 MB / 1.64 GB**) — Python/PySide6 |
 
-### How to Run on Windows (`v5.0.1`)
-1. Download **`VOID-X-v5.0.1-win-x64.zip`** from the GitHub links above
+### How to Run on Windows (`v6.0.0`)
+1. Download **`VOID-X-v6.0.0-win-x64.zip`** from the GitHub links above
 2. Right-click → **Extract All**
 3. Open the extracted **`VOID-X\`** folder and double-click **`VOID-X.exe`** *(unsigned EXE may show SmartScreen → More info → Run anyway)*
-4. Add your AI/STT provider API keys in **Settings** *(stored encrypted via Electron `safeStorage` / Windows DPAPI, never in plain text)*
+4. Click the **Settings Gear (⚙)** to connect your localhost (Ollama / LM Studio / vLLM / local Whisper) or Cloud API keys *(stored encrypted via Electron `safeStorage` / Windows DPAPI, never in plain text)*
 
 ---
 
