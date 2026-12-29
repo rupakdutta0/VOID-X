@@ -10,8 +10,8 @@ Heavily inspired by and upgraded from the architectural skeleton of [`saadkamal/
 
 | Option | Direct Download Link | Notes |
 | --- | --- | --- |
-| **GitHub Release — Latest (`v4.0.1`)** | 👉 **[Download `VOID-X-v4.0.1-windows-onedir.zip`](https://github.com/rupakdutta0/VOID-X/releases/tag/v4.0.1)** 👈 | **Providers & Voice STT Windows Fix** (PortAudio DLL, `certifi`, async STT, `max_tokens` retry, Groq STT preset) |
-| **Direct Release Asset (`v4.0.1`)** | 👉 **[Direct ZIP Download (`v4.0.1`)](https://github.com/rupakdutta0/VOID-X/releases/download/v4.0.1/VOID-X-v4.0.1-windows-onedir.zip)** 👈 | Instant 1-click download while signed into GitHub |
+| **GitHub Release — Latest (`v4.0.1`)** | 👉 **[Download `VOID-X-v4.0.1-windows-onedir.zip`](https://github.com/rupakdutta0/VOID-X/releases/tag/v4.0.1)** 👈 | **566.79 MB** ZIP (extracts to **1,358.71 MB / 1.33 GB**) — Windows Providers & Voice STT Fix |
+| **Direct Release Asset (`v4.0.1`)** | 👉 **[Direct ZIP Download (`v4.0.1`)](https://github.com/rupakdutta0/VOID-X/releases/download/v4.0.1/VOID-X-v4.0.1-windows-onedir.zip)** 👈 | Instant 1-click download (`VOID-X.exe` **15.30 MB**, `_internal\` **652.21 MB**, `ms-playwright\` **691.20 MB**) |
 | **Previous Build (`v4.0.0`)** | 👉 **[`VOID-X-v4.0.0-windows-onedir.zip`](https://github.com/rupakdutta0/VOID-X/releases/tag/v4.0.0)** 👈 | **566.77 MB** ZIP (extracts to **1,358.70 MB / 1.33 GB**) |
 | **Previous Build (`v3.3.1`)** | 👉 **[`VOID-X-v3.3.1-windows-onedir.zip`](https://github.com/rupakdutta0/VOID-X/releases/tag/v3.3.1)** 👈 | **739.46 MB** ZIP (extracts to **1,679.10 MB / 1.64 GB**) |
 
