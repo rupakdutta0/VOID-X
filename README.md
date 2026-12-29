@@ -12,6 +12,14 @@
 - **GitHub Release (`v5.0.0`):** **[Download `VOID-X-v5.0.0-win-x64.zip`](https://github.com/rupakdutta0/VOID-X/releases/tag/v5.0.0)**
 - **Direct ZIP Asset:** **[`VOID-X-v5.0.0-win-x64.zip`](https://github.com/rupakdutta0/VOID-X/releases/download/v5.0.0/VOID-X-v5.0.0-win-x64.zip)**
 
+| Metric | Exact Measured Size |
+| --- | --- |
+| **Download ZIP (`VOID-X-v5.0.0-win-x64.zip`)** | **465.12 MB** (`487,708,976` bytes) |
+| **Unzipped Folder (`VOID-X\`)** | **1,080.00 MB (1.05 GB)** (`1,132,462,632` bytes) |
+| `VOID-X.exe` (Electron 45.7.0) | **239.17 MB** |
+| `resources\ms-playwright\` (Chromium, no `headless_shell`) | **691.20 MB** |
+| Remainder (runtime, `app.asar`, C# UIA helper, playwright JS) | **~149.63 MB** |
+
 ### Previous Python/PySide6 Releases (All Kept Intact!)
 - [`v4.0.1`](https://github.com/rupakdutta0/VOID-X/releases/tag/v4.0.1) — Python/PySide6 (Windows Providers & Voice STT fix)
 - [`v4.0.0`](https://github.com/rupakdutta0/VOID-X/releases/tag/v4.0.0) — Python/PySide6 (OpenSky-Hybrid)
