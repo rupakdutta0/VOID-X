@@ -52,7 +52,7 @@ jobs:
         id: zip
         shell: pwsh
         run: |
-          $tag = "v4.0.0"
+          $tag = "v4.0.1"
           $zipName = "VOID-X-$tag-windows-onedir.zip"
           Set-Location dist
           7z a -tzip -mx=7 "..\$zipName" VOID-X
@@ -66,22 +66,22 @@ jobs:
       - name: Upload VOID-X Windows EXE artifact
         uses: actions/upload-artifact@v4
         with:
-          name: VOID-X-v4.0.0-windows-exe
-          path: VOID-X-v4.0.0-windows-onedir.zip
+          name: VOID-X-v4.0.1-windows-exe
+          path: VOID-X-v4.0.1-windows-onedir.zip
           retention-days: 30
 
-      - name: Publish easy 1-click ZIP download to GitHub Release v4.0.0
+      - name: Publish easy 1-click ZIP download to GitHub Release v4.0.1
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "v4.0.0"
+          $tag = "v4.0.1"
           $zipName = "VOID-X-$tag-windows-onedir.zip"
           $zipMB = "${{ steps.zip.outputs.zip_mb }}"
           $unzipMB = "${{ steps.sizes.outputs.unzipped_mb }}"
           $unzipGB = "${{ steps.sizes.outputs.unzipped_gb }}"
           $notes = @"
-          ## Easy 1-Click Windows ZIP Download ($tag — OpenSky-Hybrid Edition)
+          ## Easy 1-Click Windows ZIP Download ($tag — AI Providers & Voice STT Fix)
 
           **Click ``$zipName`` under ``Assets`` below to download directly!**
 
@@ -90,14 +90,17 @@ jobs:
           | **Download ZIP (``$zipName``)** | **$zipMB MB** |
           | **Unzipped Folder (``VOID-X\``)** | **$unzipMB MB ($unzipGB GB)** |
 
-          ### What's New in v4.0.0 (OpenSky-Hybrid Upgrade)
-          - **Atomic ``EpochManager``** (inspired by ``saadkamal/opensky``): bumps ``epoch_id`` on Stop, ``Esc``, ``Ctrl+Alt+X``, or a new command — drops stale in-flight replies and aborts mid-sleep/backoff/PowerShell immediately
-          - **Windows UI Automation Fast-Path (``uia_click``)**: sanitized foreground control inspection (``clean_control_name``), overlap hit-testing, and direct control invoke without screenshot round-trip
-          - **Transparent Click-Through QML Screen Overlay (``overlay.qml``)**: numbered element badges (``#`` button, 1–48) & edge-clamped callout labels (``overlay_label``)
-          - **Saved Local Workflows (``run_workflow``)**: OpenSky-inspired safe macro compiler with ``{{param}}`` field binding, full batch Gatekeeper validation, and Settings Tab 5 editor
-          - **Hardened Zero-Trust Gatekeeper & Browser URL Validation**: blocks untrusted ``uia_click``/``run_workflow``, rejects ``javascript:``/``file:``/``data:`` URLs, preserves immutable 5-tab full Chromium relaunch
-          - **Optimized Packaging**: excludes unused Qt modules and duplicate ``chromium_headless_shell`` while keeping full Chromium + ``--headless=new`` support
-          - **Keeps all v3.3.1 improvements**: ``/v1/models`` & ``/chat/completions`` normalization, live endpoint preview, fetched models dropdown, first-run provider prompt
+          ### What's Fixed in v4.0.1 (Windows Providers & Voice STT Audit)
+          - **PortAudio DLL & SSL CA bundle packaged** (``--collect-all sounddevice``, ``--collect-data certifi``, ``--hidden-import scipy.io.wavfile``) + verified inside ``VOID-X.exe --self-test``
+          - **Non-blocking Voice STT**: ``transcribe()`` now runs in a background thread so the UI bar never freezes, with Epoch abort support and pre-recording STT provider check
+          - **Windows Mic Sample-Rate Auto-Fallback**: tries 16 kHz first, automatically falls back to headset/mic native rate (44.1/48 kHz) with accurate WAV headers & stdlib ``wave`` fallback
+          - **STT Preset & Model Fixes**: STT Pool defaults to **Groq Whisper** (``whisper-large-v3-turbo``) instead of Ollama VL, pre-fills default models, recognizes ``127.0.0.1``/``::1`` as local, validates empty URL/model, keeps saved keyring hint visible
+          - **Invalid-Key Auto-Recovery**: editing/saving a provider or passing inline ``Test`` clears ``invalid_key`` immediately on both VL and STT pools
+          - **VL API Compatibility**: auto-adapts ``max_tokens`` when a model returns HTTP 400/422 with a lower limit (e.g. 4096/8192), uses ``max_completion_tokens`` for reasoning models (``o1``/``o3``/``o4``/``gpt-5``), friendly localhost/network error messages
+
+          ### Older Releases (Kept Intact)
+          - ``v4.0.0`` (OpenSky-Hybrid initial release)
+          - ``v3.3.1`` (previous build)
 
           ### Quick Start
           1. Download **``$zipName``** below
@@ -113,12 +116,12 @@ jobs:
           if ($LASTEXITCODE -eq 0) { $exists = $true }
           if (-not $exists) {
             gh release create $tag $zipName `
-              --title "VOID-X $tag (OpenSky-Hybrid) — Windows EXE Bundle" `
+              --title "VOID-X $tag (OpenSky-Hybrid) — Providers & Voice STT Fix" `
               --notes $notes `
               --latest
           } else {
             gh release edit $tag `
-              --title "VOID-X $tag (OpenSky-Hybrid) — Windows EXE Bundle" `
+              --title "VOID-X $tag (OpenSky-Hybrid) — Providers & Voice STT Fix" `
               --notes $notes `
               --latest
             gh release upload $tag $zipName --clobber

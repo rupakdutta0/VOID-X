@@ -213,7 +213,16 @@ class CustomProviderModal(QDialog):
         form = QFormLayout()
 
         self.preset_combo = QComboBox()
-        self.preset_combo.addItems(list(PROVIDER_PRESETS.keys()))
+        pool_presets = [
+            name
+            for name, meta in PROVIDER_PRESETS.items()
+            if pool in meta.get("pools", ["vl", "stt"])
+        ]
+        # Default STT Pool to Groq Whisper (NOT Ollama VL)
+        if pool == "stt" and "Groq" in pool_presets:
+            pool_presets.remove("Groq")
+            pool_presets.insert(0, "Groq")
+        self.preset_combo.addItems(pool_presets or list(PROVIDER_PRESETS.keys()))
         self.preset_combo.currentTextChanged.connect(self._apply_preset)
         form.addRow("Preset:", self.preset_combo)
 
@@ -226,7 +235,11 @@ class CustomProviderModal(QDialog):
         form.addRow("API Protocol:", self.protocol_combo)
 
         self.base_url_edit = QLineEdit(str(self.existing.get("base_url", "")))
-        self.base_url_edit.setPlaceholderText("e.g. http://localhost:11434/v1 or https://openrouter.ai/api/v1")
+        self.base_url_edit.setPlaceholderText(
+            "e.g. https://api.groq.com/openai/v1 or http://localhost:8000/v1"
+            if pool == "stt"
+            else "e.g. http://localhost:11434/v1 or https://openrouter.ai/api/v1"
+        )
         form.addRow("Base URL:", self.base_url_edit)
 
         self.endpoints_preview_lbl = QLabel("")
@@ -257,7 +270,12 @@ class CustomProviderModal(QDialog):
 
         self.api_key_edit = QLineEdit()
         self.api_key_edit.setEchoMode(QLineEdit.Password)
-        self.api_key_edit.setPlaceholderText("Stored in Windows Credential Manager (keyring); optional for Localhost")
+        existing_ref = str(self.existing.get("api_key_ref", "")).strip()
+        has_saved_key = bool(existing_ref and self.config_store.vault.has_secret(existing_ref))
+        if has_saved_key:
+            self.api_key_edit.setPlaceholderText("•••••• (Saved in keyring — leave blank to keep)")
+        else:
+            self.api_key_edit.setPlaceholderText("Stored in Windows Credential Manager (keyring); optional for Localhost")
         form.addRow("API Key (keyring):", self.api_key_edit)
 
         self.tier_boxes: dict[str, QCheckBox] = {}
@@ -289,7 +307,7 @@ class CustomProviderModal(QDialog):
 
         self.timeout_spin = QSpinBox()
         self.timeout_spin.setRange(5, 600)
-        self.timeout_spin.setValue(int(self.existing.get("timeout_sec", 60)))
+        self.timeout_spin.setValue(int(self.existing.get("timeout_sec", 45 if pool == "stt" else 60)))
         form.addRow("Timeout (sec):", self.timeout_spin)
 
         self.headers_edit = QPlainTextEdit(json.dumps(self.existing.get("custom_headers", {}), indent=2))
@@ -303,6 +321,7 @@ class CustomProviderModal(QDialog):
         layout.addLayout(form)
 
         self.test_result_lbl = QLabel("Not tested yet.")
+        self.test_result_lbl.setWordWrap(True)
         layout.addWidget(self.test_result_lbl)
 
         btn_row = QHBoxLayout()
@@ -326,7 +345,8 @@ class CustomProviderModal(QDialog):
     def _update_endpoint_preview(self, raw_url: str) -> None:
         raw = (raw_url or "").strip()
         if not raw:
-            self.endpoints_preview_lbl.setText("Enter Base URL to preview /models and /chat/completions endpoints.")
+            hint = "/audio/transcriptions" if self.pool == "stt" else "/chat/completions"
+            self.endpoints_preview_lbl.setText(f"Enter Base URL to preview /models and {hint} endpoints.")
             return
         models_url = build_endpoint_url(raw, "models")
         if self.pool == "vl":
@@ -342,30 +362,47 @@ class CustomProviderModal(QDialog):
             return
         if not self.model_lock_cb.isChecked():
             self.model_edit.setText(mid)
-        det = self._fetched_models[mid]
-        self.detected_lbl.setText(f"{det:,} tokens (auto-detected)")
-        self.max_out_spin.setValue(det)
+        if self.pool == "vl":
+            det = self._fetched_models[mid]
+            self.detected_lbl.setText(f"{det:,} tokens (auto-detected)")
+            self.max_out_spin.setValue(det)
 
     def _apply_preset(self, preset_name: str) -> None:
         preset = PROVIDER_PRESETS.get(preset_name)
         if not preset:
             return
         if not self.existing:
-            self.name_edit.setText(preset_name)
+            self.name_edit.setText(f"{preset_name} ({self.pool.upper()})" if self.pool == "stt" else preset_name)
             self.base_url_edit.setText(str(preset["base_url"]))
-            self.protocol_combo.setCurrentText(str(preset["api_protocol"]))
+            self.protocol_combo.setCurrentText(
+                "openai_audio" if self.pool == "stt" else str(preset["api_protocol"])
+            )
+            default_model = (
+                preset.get("default_stt_model") if self.pool == "stt" else preset.get("default_model")
+            ) or ""
+            if default_model and not self.model_lock_cb.isChecked():
+                self.model_edit.setText(str(default_model))
             if self.pool == "vl":
                 tags = set(preset.get("tier_tags", []))
                 for t, cb in self.tier_boxes.items():
                     cb.setChecked(t in tags)
 
-    def _build_dict(self) -> dict[str, Any]:
+    def _build_dict(self, *, require_model: bool = True, reset_status: bool = False) -> dict[str, Any]:
+        from urllib.parse import urlparse
+
         headers = json.loads(self.headers_edit.toPlainText().strip() or "{}")
         if not isinstance(headers, dict):
             raise ValueError("Custom headers must be a JSON object.")
         model_name = self.model_edit.text().strip()
-        detected = detect_max_output_tokens(model_name)
         normalized_url = normalize_openai_base_url(self.base_url_edit.text())
+        if not normalized_url:
+            raise ValueError("Base URL cannot be empty.")
+        if require_model and not model_name:
+            raise ValueError("Model Name cannot be empty (type a model or click 'Fetch Models').")
+        host = (urlparse(normalized_url).hostname or "").lower()
+        is_local = host in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
+        detected = detect_max_output_tokens(model_name)
+        status = "untested" if reset_status else self.existing.get("status", "untested")
         data: dict[str, Any] = {
             "id": self.existing.get("id", ""),
             "provider_name": self.name_edit.text().strip() or "Custom Provider",
@@ -374,11 +411,11 @@ class CustomProviderModal(QDialog):
             "model_name": model_name,
             "model_locked": self.model_lock_cb.isChecked(),
             "api_key_ref": self.existing.get("api_key_ref", ""),
-            "requires_api_key": "localhost" not in normalized_url.lower(),
+            "requires_api_key": not is_local,
             "timeout_sec": self.timeout_spin.value(),
             "custom_headers": headers,
             "enabled": self.enabled_cb.isChecked(),
-            "status": self.existing.get("status", "untested"),
+            "status": status,
         }
         if self.pool == "vl":
             data["tier_tags"] = [t for t, cb in self.tier_boxes.items() if cb.isChecked()] or ["Normal"]
@@ -389,7 +426,7 @@ class CustomProviderModal(QDialog):
 
     def _fetch_models(self) -> None:
         try:
-            data = self._build_dict()
+            data = self._build_dict(require_model=False)
             models_url = build_endpoint_url(data["base_url"], "models")
             models = self.orchestrator.router.fetch_models(data, api_key=self.api_key_edit.text().strip() or None)
             if not models:
@@ -397,19 +434,25 @@ class CustomProviderModal(QDialog):
                 self.test_result_lbl.setText(f"No models returned by {models_url}.")
                 return
             self._fetched_models = {m["id"]: int(m["detected_max_output_tokens"]) for m in models}
+            current_typed = self.model_edit.text().strip()
             self.fetched_combo.blockSignals(True)
             self.fetched_combo.clear()
             for m in models:
                 self.fetched_combo.addItem(m["id"])
+            if current_typed in self._fetched_models:
+                self.fetched_combo.setCurrentText(current_typed)
+                chosen_id = current_typed
+            else:
+                chosen_id = models[0]["id"]
             self.fetched_combo.setVisible(True)
             self.fetched_combo.blockSignals(False)
 
-            first = models[0]
-            if not self.model_lock_cb.isChecked():
-                self.model_edit.setText(first["id"])
-            det = int(first["detected_max_output_tokens"])
-            self.detected_lbl.setText(f"{det:,} tokens (auto-detected)")
-            self.max_out_spin.setValue(det)
+            if not self.model_lock_cb.isChecked() and not current_typed:
+                self.model_edit.setText(chosen_id)
+            if self.pool == "vl":
+                det = self._fetched_models[chosen_id]
+                self.detected_lbl.setText(f"{det:,} tokens (auto-detected)")
+                self.max_out_spin.setValue(det)
             self.test_result_lbl.setText(
                 f"✔ Fetched {len(models)} model(s) from {models_url}. Select one in 'Fetched Models'."
             )
@@ -418,7 +461,7 @@ class CustomProviderModal(QDialog):
 
     def _test_connection(self) -> None:
         try:
-            data = self._build_dict()
+            data = self._build_dict(require_model=True)
             plain_key = self.api_key_edit.text().strip() or None
             if self.pool == "vl":
                 res = self.orchestrator.router.test_connection(data, plain_api_key=plain_key)
@@ -427,12 +470,16 @@ class CustomProviderModal(QDialog):
                 if self.max_out_spin.value() == 16384:
                     self.max_out_spin.setValue(det)
                 if res["ok"]:
+                    if data.get("id"):
+                        self.orchestrator.router.invalid_provider_ids.discard(str(data["id"]))
                     self.test_result_lbl.setText(f"✔ Connected — {res['latency_ms']} ms | Max Output: {det:,}")
                 else:
                     self.test_result_lbl.setText(f"✘ Failed (HTTP {res['status_code']}) — {res['error']}")
             else:
                 res = self.voice_engine.test_endpoint(data, plain_api_key=plain_key)
                 if res["ok"]:
+                    if data.get("id"):
+                        self.voice_engine.invalid_provider_ids.discard(str(data["id"]))
                     self.test_result_lbl.setText(f"✔ STT Connected — {res['latency_ms']} ms")
                 else:
                     self.test_result_lbl.setText(f"✘ Failed (HTTP {res['status_code']}) — {res['error']}")
@@ -441,9 +488,16 @@ class CustomProviderModal(QDialog):
 
     def _save(self) -> None:
         try:
-            data = self._build_dict()
             plain_key = self.api_key_edit.text().strip() or None
-            self.config_store.upsert_provider(self.pool, data, plain_api_key=plain_key)
+            # Reset invalid_key status when saving/updating a provider so fixed keys recover immediately
+            data = self._build_dict(require_model=True, reset_status=True)
+            saved = self.config_store.upsert_provider(self.pool, data, plain_api_key=plain_key)
+            pid = str(saved.get("id", ""))
+            if pid:
+                if self.pool == "vl":
+                    self.orchestrator.router.reset_invalid_flag(pid)
+                else:
+                    self.voice_engine.reset_invalid_flag(pid)
             self.accept()
         except Exception as exc:
             QMessageBox.warning(self, "Invalid Provider", str(exc))
@@ -826,6 +880,8 @@ class VoidXFloatingBar(QMainWindow):
         self.bridge.status_updated.connect(self._apply_status)
         self.bridge.audio_level_updated.connect(self._apply_audio_level)
         self.bridge.overlay_updated.connect(self._apply_overlay_payload)
+        self.bridge.stt_completed.connect(self._on_stt_completed)
+        self.bridge.stt_failed.connect(self._on_stt_failed)
         self.orchestrator.on_status = lambda st: self.bridge.status_updated.emit(st)
         self.orchestrator.set_overlay_callback(lambda payload: self.bridge.overlay_updated.emit(payload))
 
@@ -886,16 +942,36 @@ class VoidXFloatingBar(QMainWindow):
     def _apply_audio_level(self, level: float) -> None:
         self._set_orb_prop("audioLevel", float(level))
 
+    @Slot(str, dict)
+    def _on_stt_completed(self, text: str, meta: dict[str, Any]) -> None:
+        clean = (text or "").strip()
+        if not clean:
+            self._set_orb_prop("orbState", "idle")
+            self.status_pill.setText("STT: No speech detected")
+            return
+        self.cmd_edit.setText(clean)
+        self._run_command()
+
+    @Slot(str)
+    def _on_stt_failed(self, err: str) -> None:
+        self._set_orb_prop("orbState", "idle")
+        self.status_pill.setText("STT Error")
+        if "Emergency Stop" not in err and "Epoch bump" not in err:
+            QMessageBox.warning(self, "STT Error", err)
+
     def _run_command(self) -> None:
         text = self.cmd_edit.text().strip()
         if not text:
             return
-        enabled_vl = [p for p in self.config_store.list_providers("vl") if p.get("enabled", False)]
+        enabled_vl = [
+            p for p in self.config_store.list_providers("vl")
+            if p.get("enabled", False) and p.get("status") != "invalid_key"
+        ]
         if not enabled_vl:
             reply = QMessageBox.question(
                 self,
                 "No Provider Configured",
-                "No enabled VL API provider found yet.\n"
+                "No enabled valid VL API provider found yet.\n"
                 "Would you like to open Add Provider (/v1/models & /chat/completions) now?",
             )
             if reply == QMessageBox.Yes:
@@ -908,7 +984,10 @@ class VoidXFloatingBar(QMainWindow):
                 )
                 if dlg.exec() != QDialog.Accepted:
                     return
-                enabled_vl = [p for p in self.config_store.list_providers("vl") if p.get("enabled", False)]
+                enabled_vl = [
+                    p for p in self.config_store.list_providers("vl")
+                    if p.get("enabled", False) and p.get("status") != "invalid_key"
+                ]
                 if not enabled_vl:
                     return
             else:
@@ -918,29 +997,71 @@ class VoidXFloatingBar(QMainWindow):
 
     def toggle_mic(self) -> None:
         if not self._mic_active:
+            if not self.voice_engine.has_enabled_provider():
+                reply = QMessageBox.question(
+                    self,
+                    "No Voice (STT) Provider",
+                    "No enabled valid STT provider found yet (e.g. Groq Whisper or Localhost Whisper).\n"
+                    "Would you like to open Add STT Provider now?",
+                )
+                if reply == QMessageBox.Yes:
+                    dlg = CustomProviderModal(
+                        self,
+                        pool="stt",
+                        config_store=self.config_store,
+                        orchestrator=self.orchestrator,
+                        voice_engine=self.voice_engine,
+                    )
+                    if dlg.exec() != QDialog.Accepted or not self.voice_engine.has_enabled_provider():
+                        return
+                else:
+                    return
             try:
                 self.voice_engine.level_callback = lambda lv: self.bridge.audio_level_updated.emit(lv)
                 self.voice_engine.start_recording()
                 self._mic_active = True
                 self.mic_btn.setText("Stop Mic")
                 self._set_orb_prop("orbState", "listening")
+                self.status_pill.setText("Listening... (press Mic / Ctrl+Space to send)")
             except Exception as exc:
+                self._set_orb_prop("orbState", "idle")
                 QMessageBox.warning(self, "Microphone Error", str(exc))
         else:
+            import threading
+
             wav_bytes = self.voice_engine.stop_recording()
             self._mic_active = False
             self.mic_btn.setText("Mic")
-            self._set_orb_prop("orbState", "thinking")
-            try:
-                text, _ = self.voice_engine.transcribe(wav_bytes, self.orchestrator.stop_event)
-                if text:
-                    self.cmd_edit.setText(text)
-                    self._run_command()
-            except Exception as exc:
+            if not wav_bytes:
                 self._set_orb_prop("orbState", "idle")
-                QMessageBox.warning(self, "STT Error", str(exc))
+                self.status_pill.setText("No audio captured")
+                return
+            self._set_orb_prop("orbState", "thinking")
+            self.status_pill.setText("Transcribing voice...")
+            epoch_token = self.orchestrator.epoch_manager.capture()
+
+            def _worker() -> None:
+                try:
+                    text, meta = self.voice_engine.transcribe(
+                        wav_bytes,
+                        self.orchestrator.stop_event,
+                        epoch_manager=self.orchestrator.epoch_manager,
+                        epoch_token=epoch_token,
+                    )
+                    self.bridge.stt_completed.emit(text, meta)
+                except Exception as exc:
+                    self.bridge.stt_failed.emit(str(exc))
+
+            threading.Thread(target=_worker, daemon=True, name="voidx-stt-worker").start()
 
     def trigger_emergency_stop(self) -> None:
+        if self._mic_active:
+            try:
+                self.voice_engine.stop_recording()
+            except Exception:
+                pass
+            self._mic_active = False
+            self.mic_btn.setText("Mic")
         self.overlay.clear()
         self.orchestrator.emergency_stop("emergency_stop")
         self._set_orb_prop("orbState", "error")

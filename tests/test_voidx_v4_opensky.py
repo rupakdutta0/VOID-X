@@ -37,7 +37,7 @@ def _make_store(tmp_path: Path) -> ConfigStore:
 
 
 def test_version_and_allowed_actions() -> None:
-    assert APP_VERSION == "4.0.0"
+    assert APP_VERSION == "4.0.1"
     assert RELAUNCH_EVERY_N_TASKS == 5
     for act in ("uia_click", "overlay_label", "run_workflow", "click", "powershell", "browser_open", "done"):
         assert act in ALLOWED_ACTIONS
@@ -294,3 +294,105 @@ def test_orchestrator_end_to_end_uia_and_overlay(tmp_path: Path) -> None:
     assert st.state == "done"
     assert st.uia_control_count == 1
     assert any(ev.get("text") == "Save here" for ev in overlay_events)
+
+
+def test_v401_router_max_tokens_retry_and_invalid_key_recovery(tmp_path: Path) -> None:
+    from api_router import PROVIDER_PRESETS, _is_local_url, _is_reasoning_model
+
+    assert _is_reasoning_model("o3-mini") is True
+    assert _is_reasoning_model("openai/gpt-5") is True
+    assert _is_reasoning_model("google/gemini-2.5-flash") is False
+    assert _is_local_url("http://127.0.0.1:8000/v1") is True
+    assert _is_local_url("http://localhost:11434/v1") is True
+    assert _is_local_url("https://api.groq.com/openai/v1") is False
+
+    # STT presets must include Groq, Mistral, OpenAI, Localhost Whisper (not Ollama VL)
+    stt_presets = [k for k, v in PROVIDER_PRESETS.items() if "stt" in v.get("pools", [])]
+    assert "Groq" in stt_presets and "Localhost Whisper" in stt_presets
+    assert "Localhost Ollama" not in stt_presets
+
+    store = _make_store(tmp_path)
+    store.upsert_provider(
+        "vl",
+        {
+            "id": "cap-vl",
+            "provider_name": "Capped VL",
+            "base_url": "https://api.example.com/v1",
+            "model_name": "capped-model",
+            "tier_tags": ["Normal"],
+            "max_output_tokens": 16384,
+            "enabled": True,
+        },
+    )
+    seen_caps: list[int] = []
+
+    def _caller(_prov, _key, _msgs, max_out: int) -> ProviderCallResponse:
+        seen_caps.append(max_out)
+        if max_out > 4096:
+            return ProviderCallResponse(
+                status_code=400,
+                error="Invalid max_tokens: must be less than or equal to 4096",
+            )
+        return ProviderCallResponse(
+            status_code=200,
+            data={"choices": [{"message": {"content": '{"action":"done"}'}}]},
+        )
+
+    router = APIRouter(store, caller=_caller)
+    res = router.route_chat(messages=[{"role": "user", "content": "hi"}], requested_tier="Normal")
+    assert seen_caps == [16384, 4096]
+    assert res.max_output_tokens_used == 4096
+
+    # Invalid key flag clears automatically on reset_invalid_flag / passing test_connection
+    router.invalid_provider_ids.add("cap-vl")
+    store.set_provider_status("vl", "cap-vl", "invalid_key")
+    cap_prov = next(p for p in store.list_providers("vl") if p["id"] == "cap-vl")
+    t_res = router.test_connection(cap_prov)
+    assert t_res["ok"] is True
+    assert "cap-vl" not in router.invalid_provider_ids
+    cap_after = next(p for p in store.list_providers("vl") if p["id"] == "cap-vl")
+    assert cap_after["status"] == "ok"
+
+
+def test_v401_voice_engine_wave_fallback_reset_and_epoch_abort(tmp_path: Path) -> None:
+    from voice_engine import STTResponse, VoiceEngine, encode_pcm16_wav, generate_silent_wav
+
+    # Stdlib wave fallback produces valid RIFF/WAVE bytes
+    wav_bytes = encode_pcm16_wav(b"\x00\x00" * 160, 48000)
+    assert wav_bytes[:4] == b"RIFF" and b"WAVE" in wav_bytes[:16]
+
+    store = _make_store(tmp_path)
+    store.upsert_provider(
+        "stt",
+        {
+            "id": "groq-stt",
+            "provider_name": "Groq Whisper",
+            "api_protocol": "openai_audio",
+            "base_url": "https://api.groq.com/openai/v1",
+            "model_name": "whisper-large-v3-turbo",
+            "enabled": True,
+        },
+        plain_api_key="gsk_test1234567890",
+    )
+    ve = VoiceEngine(
+        store,
+        caller=lambda _p, _k, _wav, _h: STTResponse(status_code=200, text="namaste", latency_ms=12.0),
+    )
+    assert ve.has_enabled_provider() is True
+
+    # Simulate invalid_key then verify test_endpoint clears it
+    ve.invalid_provider_ids.add("groq-stt")
+    store.set_provider_status("stt", "groq-stt", "invalid_key")
+    assert ve.has_enabled_provider() is False
+    groq_prov = next(p for p in store.list_providers("stt") if p["id"] == "groq-stt")
+    res = ve.test_endpoint(groq_prov)
+    assert res["ok"] is True
+    assert ve.has_enabled_provider() is True
+
+    # Stale epoch discards transcription before hitting provider
+    em = EpochManager()
+    tok = em.capture()
+    em.bump("cancel")
+    with pytest.raises(RuntimeError, match="Epoch bump"):
+        ve.transcribe(generate_silent_wav(), epoch_manager=em, epoch_token=tok)
+

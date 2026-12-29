@@ -179,7 +179,7 @@ def assert_no_plain_secrets(obj: Any, path: str = "root") -> None:
 def default_config() -> dict[str, Any]:
     """Return a clean default configuration dictionary (no secrets)."""
     return {
-        "app_version": "4.0.0",
+        "app_version": "4.0.1",
         "language": "en",
         "active_tier": "Auto",
         "vl_providers": [],

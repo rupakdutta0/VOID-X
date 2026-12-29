@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Final
 
-APP_VERSION: Final[str] = "4.0.0"
+APP_VERSION: Final[str] = "4.0.1"
 
 # ---------------------------------------------------------------------------
 # Layer 1 — Immutable Zero-Trust Security Prefix (always prepended in Python)

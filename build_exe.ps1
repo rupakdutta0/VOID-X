@@ -1,6 +1,7 @@
-# VOID-X v4.0 (OpenSky-Hybrid Edition) — Windows --onedir Packaging Script
+# VOID-X v4.0.1 (OpenSky-Hybrid Edition) — Windows --onedir Packaging Script
 # Generates: dist\VOID-X\VOID-X.exe (+ _internal\, orb.qml, overlay.qml, assets\, Playwright Chromium, config.json)
 # Excludes heavy faster-whisper weights, NVIDIA CUDA DLLs, unused Qt modules, and duplicate headless_shell.
+# Bundles sounddevice PortAudio DLLs + certifi CA bundle for reliable Windows STT & HTTPS APIs.
 
 $ErrorActionPreference = "Stop"
 $ProjectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -54,6 +55,9 @@ pyinstaller `
     --hidden-import "keyring.backends.Windows" `
     --hidden-import "uiautomation" `
     --hidden-import "comtypes" `
+    --hidden-import "scipy.io.wavfile" `
+    --collect-all "sounddevice" `
+    --collect-data "certifi" `
     --collect-data "playwright" `
     --exclude-module "torch" `
     --exclude-module "cuda" `

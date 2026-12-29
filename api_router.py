@@ -30,56 +30,87 @@ PROVIDER_PRESETS: dict[str, dict[str, Any]] = {
     "Localhost Ollama": {
         "api_protocol": "openai_compatible",
         "base_url": "http://localhost:11434/v1",
+        "default_model": "qwen2.5vl:7b",
         "requires_api_key": False,
         "tier_tags": ["Fast", "Normal"],
+        "pools": ["vl"],
     },
     "Localhost LM Studio": {
         "api_protocol": "openai_compatible",
         "base_url": "http://localhost:1234/v1",
+        "default_model": "qwen2.5-vl-7b-instruct",
         "requires_api_key": False,
         "tier_tags": ["Fast", "Normal"],
+        "pools": ["vl"],
     },
     "Localhost vLLM": {
         "api_protocol": "openai_compatible",
         "base_url": "http://localhost:8000/v1",
+        "default_model": "Qwen/Qwen2.5-VL-7B-Instruct",
         "requires_api_key": False,
         "tier_tags": ["Normal", "Moderate"],
-    },
-    "Localhost Whisper": {
-        "api_protocol": "openai_audio",
-        "base_url": "http://localhost:8000/v1",
-        "requires_api_key": False,
-        "tier_tags": ["Fast"],
+        "pools": ["vl"],
     },
     "NVIDIA NIM": {
         "api_protocol": "openai_compatible",
         "base_url": "https://integrate.api.nvidia.com/v1",
+        "default_model": "meta/llama-3.2-90b-vision-instruct",
         "requires_api_key": True,
         "tier_tags": ["Moderate", "Ultra", "Max"],
-    },
-    "Groq": {
-        "api_protocol": "openai_compatible",
-        "base_url": "https://api.groq.com/openai/v1",
-        "requires_api_key": True,
-        "tier_tags": ["Fast", "Normal"],
+        "pools": ["vl"],
     },
     "OpenRouter": {
         "api_protocol": "openai_compatible",
         "base_url": "https://openrouter.ai/api/v1",
+        "default_model": "google/gemini-2.5-flash",
         "requires_api_key": True,
         "tier_tags": ["Fast", "Normal", "Moderate", "Ultra", "Max"],
+        "pools": ["vl"],
+    },
+    "Groq": {
+        "api_protocol": "openai_compatible",
+        "base_url": "https://api.groq.com/openai/v1",
+        "default_model": "meta-llama/llama-4-scout-17b-16e-instruct",
+        "default_stt_model": "whisper-large-v3-turbo",
+        "requires_api_key": True,
+        "tier_tags": ["Fast", "Normal"],
+        "pools": ["vl", "stt"],
     },
     "Mistral": {
         "api_protocol": "openai_compatible",
         "base_url": "https://api.mistral.ai/v1",
+        "default_model": "pixtral-12b-2409",
+        "default_stt_model": "voxtral-mini-latest",
         "requires_api_key": True,
         "tier_tags": ["Normal", "Moderate", "Ultra"],
+        "pools": ["vl", "stt"],
+    },
+    "OpenAI": {
+        "api_protocol": "openai_compatible",
+        "base_url": "https://api.openai.com/v1",
+        "default_model": "gpt-4o-mini",
+        "default_stt_model": "whisper-1",
+        "requires_api_key": True,
+        "tier_tags": ["Fast", "Normal", "Moderate", "Ultra", "Max"],
+        "pools": ["vl", "stt"],
+    },
+    "Localhost Whisper": {
+        "api_protocol": "openai_audio",
+        "base_url": "http://localhost:8000/v1",
+        "default_model": "whisper-1",
+        "default_stt_model": "whisper-1",
+        "requires_api_key": False,
+        "tier_tags": ["Fast"],
+        "pools": ["stt"],
     },
     "Custom OpenAI-Compatible": {
         "api_protocol": "openai_compatible",
         "base_url": "https://api.example.com/v1",
+        "default_model": "",
+        "default_stt_model": "whisper-1",
         "requires_api_key": True,
         "tier_tags": ["Normal"],
+        "pools": ["vl", "stt"],
     },
 }
 
@@ -218,14 +249,62 @@ def build_endpoint_url(base_url: str, endpoint: str) -> str:
     return f"{norm}/{ep}" if norm else f"/{ep}"
 
 
+def _is_reasoning_model(model_name: str) -> bool:
+    ml = (model_name or "").strip().lower().split("/")[-1]
+    return ml.startswith(("o1", "o3", "o4", "gpt-5"))
+
+
+def _is_local_url(url: str) -> bool:
+    from urllib.parse import urlparse
+
+    try:
+        host = (urlparse(url).hostname or "").lower()
+    except Exception:
+        host = ""
+    return host in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
+
+
+def _is_max_tokens_error(status_code: int, error_text: str) -> bool:
+    if status_code not in (400, 422):
+        return False
+    low = (error_text or "").lower()
+    return any(
+        tok in low
+        for tok in ("max_tokens", "max_completion_tokens", "maximum output", "output token", "less than or equal")
+    )
+
+
+def _extract_suggested_max_tokens(error_text: str, current: int) -> int | None:
+    import re
+
+    patterns = (
+        r"(?:<=|at most|maximum(?: of)?|limit(?: is)?|must be less than or equal to)\s*([1-9]\d{2,6})",
+        r"supports at most\s*([1-9]\d{2,6})",
+    )
+    for pat in patterns:
+        m = re.search(pat, error_text or "", re.IGNORECASE)
+        if m:
+            val = int(m.group(1))
+            if 64 <= val < current:
+                return val
+    # Generic safe step-down fallback when server rejects >8192 / >4096
+    for fallback in (8192, 4096, 2048):
+        if fallback < current:
+            return fallback
+    return None
+
+
 def _default_openai_caller(
     provider: dict[str, Any],
     api_key: str | None,
     messages: list[dict[str, Any]],
     max_output_tokens: int,
 ) -> ProviderCallResponse:
-    """Default OpenAI-compatible HTTP caller using httpx."""
-    url = build_endpoint_url(str(provider.get("base_url", "")), "chat/completions")
+    """Default OpenAI-compatible HTTP caller using httpx with Windows-friendly errors."""
+    base_url = str(provider.get("base_url", "")).strip()
+    if not base_url:
+        return ProviderCallResponse(status_code=400, error="Base URL is empty.")
+    url = build_endpoint_url(base_url, "chat/completions")
     headers = {"Content-Type": "application/json"}
     custom_headers = provider.get("custom_headers")
     if isinstance(custom_headers, dict):
@@ -234,12 +313,17 @@ def _default_openai_caller(
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
 
+    model_name = str(provider.get("model_name", "")).strip()
     body: dict[str, Any] = {
-        "model": provider.get("model_name", ""),
+        "model": model_name,
         "messages": messages,
-        "temperature": float(provider.get("temperature", 0.1)),
-        "max_tokens": int(max_output_tokens),
     }
+    if _is_reasoning_model(model_name):
+        body["max_completion_tokens"] = int(max_output_tokens)
+    else:
+        body["temperature"] = float(provider.get("temperature", 0.1))
+        body["max_tokens"] = int(max_output_tokens)
+
     timeout_sec = float(provider.get("timeout_sec", 60))
     t0 = time.perf_counter()
     try:
@@ -247,14 +331,22 @@ def _default_openai_caller(
             resp = client.post(url, headers=headers, json=body)
         latency_ms = (time.perf_counter() - t0) * 1000.0
         try:
-            data = resp.json()
+            parsed = resp.json()
+            data = parsed if isinstance(parsed, dict) else {"text": str(parsed)}
         except Exception:
             data = {"text": resp.text}
         return ProviderCallResponse(
             status_code=resp.status_code,
             data=data,
-            error="" if resp.status_code < 400 else str(data)[:300],
+            error="" if resp.status_code < 400 else str(data)[:350],
             latency_ms=latency_ms,
+        )
+    except httpx.ConnectError as exc:
+        hint = " (is your local server running?)" if _is_local_url(url) else " (check internet/URL/firewall)"
+        return ProviderCallResponse(
+            status_code=503,
+            error=f"Connection failed{hint}: {exc}",
+            latency_ms=(time.perf_counter() - t0) * 1000.0,
         )
     except httpx.TimeoutException as exc:
         return ProviderCallResponse(status_code=504, error=f"timeout: {exc}", latency_ms=(time.perf_counter() - t0) * 1000.0)
@@ -267,7 +359,10 @@ def _extract_content_text(data: dict[str, Any]) -> str:
     if isinstance(choices, list) and choices:
         msg = choices[0].get("message", {})
         if isinstance(msg, dict):
-            return str(msg.get("content", ""))
+            content = msg.get("content", "")
+            if isinstance(content, list):
+                return "".join(str(p.get("text", "")) for p in content if isinstance(p, dict))
+            return str(content)
     return str(data.get("text", ""))
 
 
@@ -396,11 +491,18 @@ class APIRouter:
                 )
 
                 resp = self.caller(provider, api_key, messages, effective_max_out)
+                # Auto-adapt if a model enforces a lower max_tokens cap (e.g. 4096/8192)
+                if _is_max_tokens_error(resp.status_code, resp.error):
+                    retry_cap = _extract_suggested_max_tokens(resp.error, effective_max_out)
+                    if retry_cap is not None and not _aborted():
+                        effective_max_out = retry_cap
+                        resp = self.caller(provider, api_key, messages, effective_max_out)
                 # OpenSky Epoch pattern: drop stale reply immediately if epoch changed mid-flight
                 if _aborted():
                     raise RouterAbortedError("Stale epoch — dropped in-flight model reply.")
                 if 200 <= resp.status_code < 300:
                     self.active_backoff_sec = 0
+                    self.invalid_provider_ids.discard(pid)
                     self.config_store.set_provider_status("vl", pid, "ok")
                     content = _extract_content_text(resp.data)
                     self._emit_status(
@@ -527,11 +629,15 @@ class APIRouter:
         api_key = plain_api_key
         if not api_key and provider.get("api_key_ref"):
             api_key = self.config_store.vault.get_secret(str(provider["api_key_ref"]))
-        model = str(provider.get("model_name", ""))
+        model = str(provider.get("model_name", "")).strip()
         detected = detect_max_output_tokens(model)
         test_msgs = [{"role": "user", "content": "Reply with OK"}]
         resp = self.caller(provider, api_key, test_msgs, min(detected, 64))
         ok = 200 <= resp.status_code < 300
+        pid = str(provider.get("id", ""))
+        if ok and pid:
+            self.invalid_provider_ids.discard(pid)
+            self.config_store.set_provider_status("vl", pid, "ok")
         return {
             "ok": ok,
             "status_code": resp.status_code,

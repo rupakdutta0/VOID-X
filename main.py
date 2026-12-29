@@ -118,6 +118,14 @@ def run_self_test() -> int:
     assert (asset_root / "orb.qml").exists(), "orb.qml missing"
     assert (asset_root / "overlay.qml").exists(), "overlay.qml missing"
 
+    # When packaged on Windows, verify PortAudio DLL (sounddevice) and SSL CA bundle (certifi)
+    if getattr(sys, "frozen", False) and sys.platform == "win32":
+        import certifi
+        import sounddevice  # noqa: F401
+        import keyring.backends.Windows  # noqa: F401
+
+        assert Path(certifi.where()).exists(), "certifi CA bundle missing in packaged EXE"
+
     msg = f"VOID-X v{APP_VERSION} OpenSky-Hybrid self-test PASSED (all immutable core checks verified)."
     if sys.stdout is not None:
         print(msg)
