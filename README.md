@@ -1,26 +1,27 @@
-# VOID-X v5.0.0 — Direct OpenSky Fork (Electron + JavaScript + C#)
+# VOID-X v5.0.1 — Direct OpenSky Fork (Electron + JavaScript + C#)
 
 > ⚠️ **Important Attribution — NOT Built From Scratch**
 >
-> **VOID-X `v5.0.0`** is a **direct fork** of [`saadkamal/opensky`](https://github.com/saadkamal/opensky) **v0.9.19** (commit `84ee4f2`, 28 Dec 2026), licensed under the **MIT License**.
+> **VOID-X `v5.0.1`** is a **direct fork** of [`saadkamal/opensky`](https://github.com/saadkamal/opensky) **v0.9.19** (commit `84ee4f2`, 28 Dec 2026), licensed under the **MIT License**.
 > Copyright (c) 2026 **Saad Kamal and Opensky contributors**. VOID-X v5.0 modifications are also MIT licensed — see [`LICENSE`](LICENSE) and [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
 ---
 
-## ⬇️ Easy 1-Click Windows ZIP Download (`v5.0.0`)
+## ⬇️ Easy 1-Click Windows ZIP Download (`v5.0.1` — Latest)
 
-- **GitHub Release (`v5.0.0`):** **[Download `VOID-X-v5.0.0-win-x64.zip`](https://github.com/rupakdutta0/VOID-X/releases/tag/v5.0.0)**
-- **Direct ZIP Asset:** **[`VOID-X-v5.0.0-win-x64.zip`](https://github.com/rupakdutta0/VOID-X/releases/download/v5.0.0/VOID-X-v5.0.0-win-x64.zip)**
+- **GitHub Release (`v5.0.1`):** **[Download `VOID-X-v5.0.1-win-x64.zip`](https://github.com/rupakdutta0/VOID-X/releases/tag/v5.0.1)**
+- **Direct ZIP Asset:** **[`VOID-X-v5.0.1-win-x64.zip`](https://github.com/rupakdutta0/VOID-X/releases/download/v5.0.1/VOID-X-v5.0.1-win-x64.zip)**
 
-| Metric | Exact Measured Size |
+| Metric | Exact Measured Size (`v5.0.1`) |
 | --- | --- |
-| **Download ZIP (`VOID-X-v5.0.0-win-x64.zip`)** | **465.12 MB** (`487,708,976` bytes) |
-| **Unzipped Folder (`VOID-X\`)** | **1,080.00 MB (1.05 GB)** (`1,132,462,632` bytes) |
+| **Download ZIP (`VOID-X-v5.0.1-win-x64.zip`)** | **465.12 MB** (`487,711,167` bytes) |
+| **Unzipped Folder (`VOID-X\`)** | **1,080.01 MB (1.05 GB)** (`1,132,470,495` bytes) |
 | `VOID-X.exe` (Electron 45.7.0) | **239.17 MB** |
 | `resources\ms-playwright\` (Chromium, no `headless_shell`) | **691.20 MB** |
-| Remainder (runtime, `app.asar`, C# UIA helper, playwright JS) | **~149.63 MB** |
+| Remainder (runtime, `app.asar`, C# UIA helper, playwright JS) | **~149.64 MB** |
 
-### Previous Python/PySide6 Releases (All Kept Intact!)
+### Previous Releases (All Kept Intact!)
+- [`v5.0.0`](https://github.com/rupakdutta0/VOID-X/releases/tag/v5.0.0) — Electron/JS/C# (Initial OpenSky `84ee4f2` fork, 465.12 MB ZIP / 1,080.00 MB unzipped)
 - [`v4.0.1`](https://github.com/rupakdutta0/VOID-X/releases/tag/v4.0.1) — Python/PySide6 (Windows Providers & Voice STT fix)
 - [`v4.0.0`](https://github.com/rupakdutta0/VOID-X/releases/tag/v4.0.0) — Python/PySide6 (OpenSky-Hybrid)
 - [`v3.3.1`](https://github.com/rupakdutta0/VOID-X/releases/tag/v3.3.1) — Python/PySide6
