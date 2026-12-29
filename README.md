@@ -1,6 +1,6 @@
 # VOID-X — Windows Desktop AI Agent (`v6.0.1` Latest · OpenSky Fork)
 
-> 🔒 **Private Repository:** Only accessible to you (`rupakdutta0`).
+> ℹ️ **Note:** Latest source code (**`v6.0.1`**) lives on branch [`v6-opensky-fork`](https://github.com/rupakdutta0/VOID-X/tree/v6-opensky-fork) (legacy Python `v3.3.1`–`v4.0.1` files are kept untouched on `main`).
 >
 > ⚠️ **Attribution (`v6.0.1` / `v6.0.0` / `v5.0.1` / `v5.0.0` — Built on OpenSky, NOT From Scratch):**
 > **VOID-X `v6.0.1`** (on branch [`v6-opensky-fork`](https://github.com/rupakdutta0/VOID-X/tree/v6-opensky-fork)) is a **direct Electron + JavaScript + C# fork** of [`saadkamal/opensky`](https://github.com/saadkamal/opensky) **v0.9.19** (commit `84ee4f2`, 28 Dec 2026, MIT License). Copyright (c) 2026 **Saad Kamal and Opensky contributors**; VOID-X modifications are also MIT licensed. See [`THIRD_PARTY_NOTICES.md`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/THIRD_PARTY_NOTICES.md).
@@ -29,43 +29,46 @@
 
 ---
 
-## What's New in v4.0.0 (OpenSky-Hybrid Edition)
+## What's New in `v6.0.1` (Latest · OpenSky `v0.9.19` Fork)
 
-- **Atomic `EpochManager` ([`epoch_manager.py`](epoch_manager.py))** — bumps `epoch_id` on Emergency Stop (`Ctrl+Alt+X`), `Esc`, Stop button, or any new command so stale in-flight model replies, queued actions, waits, backoff countdowns, and PowerShell commands abort immediately.
-- **Windows UI Automation Fast-Path ([`vision_agent.py`](vision_agent.py))** — `UIAFastPathInspector` resolves foreground buttons/inputs locally without screenshot round-trips, with OpenSky-style secret-stripping label sanitization (`clean_control_name`), overlap hit-testing, and `uia_click` action.
-- **Transparent Click-Through QML Screen Overlay ([`overlay.qml`](overlay.qml))** — full-screen always-on-top click-through overlay supporting numbered element badges (`#` button, 1–48) and edge-clamped callout labels (`overlay_label`).
-- **Safe Local Workflows ([`workflow_manager.py`](workflow_manager.py))** — OpenSky-style multi-step macro compiler (`run_workflow`) with strict `{{param}}` field binding, all-or-nothing Gatekeeper validation before step 1, and CRUD editor inside **Settings Tab 5**.
-- **Hardened Zero-Trust & Browser URL Validation** — blocks untrusted `uia_click`/`run_workflow` without prompting, rejects `javascript:`/`file:`/`data:` URLs, and preserves the immutable **5-tab full Chromium process relaunch**.
-- **Optimized Windows Packaging** — strips unused Qt modules and duplicate `chromium_headless_shell` while keeping full Chromium (`--headless=new` + headed capable).
+- **Exact 6-Step Inbuilt API Call Sequence ([`app/memory.js`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/app/memory.js))** — automatically packs (1) immutable Zero-Trust security prefix → (2) full active `Desktop\voidx-temp\...md` read straight from disk → (3) Master Prompt & relevant `Desktop\voidx-imp\` notes → (4) extracted browsing DOM wrapped in `<untrusted_external_data>` → (5) single RAM-only JPEG screenshot (`<=1280px`) + controls → (6) last 2–3 conversation steps (trimmed first under token pressure).
+- **Live Electron Wiring & Safe Action Mapper ([`app/main.js`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/app/main.js), [`app/voidx-action-map.js`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/app/voidx-action-map.js), [`app/voidx-agent.js`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/app/voidx-agent.js))** — 30/30 allowlisted `window.voidx` IPC channels wired; fixed `uia_click → click`, `hotkey → press`, `scroll → dy`, `overlay_label → label`, `open <app>` fast-path, click-through overlay label drawing (`mark()`), and eliminated double Gatekeeper approval prompts.
+- **Animated 4-State Siri-Style AI Orb & 5-Tab Settings UI ([`app/bar.html`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/app/bar.html), [`app/voidx-ui.js`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/app/voidx-ui.js), [`app/voidx-ui.css`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/app/voidx-ui.css))** — `idle`/`listening`/`thinking`/`speaking` Orb, 5-Tier Pill (`Auto`–`Max`), Private Browser Globe popover with inline errors, Red Stop button, Status Bar (tier, model, token cap, `1/4` temp step, live backoff countdown), visible `#voidx-reply` card, and fixed `520px` `BarBounds` clamp so Settings never clips.
+- **Optional External STT Pool & RAM-Only WAV Recorder ([`app/stt-pool.js`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/app/stt-pool.js), [`app/voidx-ui.js`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/app/voidx-ui.js))** — records 16kHz mono PCM WAV in RAM only (zero disk writes) with voice-reactive orb scaling; **STT is 100% optional** (typed VL chat works with zero STT keys configured).
+- **Hardened Security & DPAPI Vault ([`app/secret-vault.js`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/app/secret-vault.js), [`app/gatekeeper.js`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/app/gatekeeper.js), [`app/audit.js`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/app/audit.js))** — real API keys/tokens encrypted via Windows DPAPI (`safeStorage://voidx/<ref>` refs only), `ImpVault` path-traversal protection, `TempScratchpad` same-minute collision suffix, destructive UI click approval (`delete`/`format`/`install`/`uninstall`/`registry`) even under `reviewMode: "never"`, banking/password-manager auto-pause (`GetWindowTextW` + process name), and masked audit logs.
+- **Isolated Playwright Chromium & Smart Loop ([`app/browser-engine.js`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/app/browser-engine.js), [`app/router.js`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/app/router.js))** — `--headless=new` launch when `chromium_headless_shell*` is removed, auto-wipe after every task, immutable 5-task full process restart, `fetchModels` safe single-read JSON parsing, `1s→64s` backoff, `smart_wait` initial 15s check (`smartWaitCount`), and hard-disabled upstream OpenSky auto-update.
 
-## Architecture Overview
+## Architecture Overview (`v6.0.1` — Branch [`v6-opensky-fork`](https://github.com/rupakdutta0/VOID-X/tree/v6-opensky-fork))
 
 | Module | Responsibility |
 | --- | --- |
-| `main.py` | Entry point, single-instance lock, `EpochManager` export, system tray, 30-day `voidx-temp` cleanup, global hotkeys (`Ctrl+Space`, `Ctrl+Alt+X`, `Esc`), `--self-test` |
-| `epoch_manager.py` | Atomic monotonic `epoch_id` cancellation engine with deadline-preserving interruptible waits |
-| `config_store.py` | Thread-safe atomic `config.json` (non-secret metadata + `saved_workflows`), OS Credential Manager (`keyring` under `voidx`), permanent prompt reset |
-| `prompts_defaults.py` | `APP_VERSION = "4.0.0"`, immutable Layer 1 Zero-Trust security prefix, 18-action schema (`uia_click`, `overlay_label`, `run_workflow`, …), factory default VL/STT prompts |
-| `api_router.py` | 5-Tier Smart Router (`Auto`–`Max`), URL normalization, max output token detector (`16k`–`1M`), `<0.1s` failover, `401/403` skip, epoch-abortable `1s→64s` 429 backoff |
-| `vision_agent.py` | Windows `uiautomation` fast-path + OpenSky control sanitization/hit-testing/badge layout + RAM-only `mss` capture + banking auto-pause + DPI/multi-monitor scaler |
-| `voice_engine.py` | Lightweight API-based STT pool (RAM WAV buffer via `sounddevice` + `scipy`), Cloud & Localhost HTTP failover |
-| `action_executor.py` | Hardcoded Layer 3 Zero-Trust `ActionGatekeeper` (direct block on untrusted-origin actions incl. `uia_click`/`run_workflow`), approval gates, epoch-checked runner, sanitized audit logger |
-| `workflow_manager.py` | Safe local workflow compiler & strict `{{param}}` binder (max 16 steps, no shell injection) |
-| `browser_engine.py` | Isolated ephemeral Playwright + Chromium engine, strict URL validator, Layer 2 `<untrusted_external_data>` isolation, **immutable 5-tab full browser process relaunch** |
-| `memory_manager.py` | Layer 2 hidden-instruction strip, explicit-trigger `voidx-temp`, smart `voidx-imp` vault, hardcoded 5-level `build_messages_payload()` with untrusted UIA summary |
-| `agent_orchestrator.py` | Unbounded multi-hour execution loop with epoch guard, UIA fast-path snapshot, overlay dispatch, post-action verification |
-| `ui_window.py` + `orb.qml` + `overlay.qml` | PySide6 + QML floating bar, Siri-style animated AI Orb, transparent click-through Screen Overlay, `#` Numbers toggle, `Esc` cancel, Provider Modal, 5-tab Settings w/ Workflows |
-| `build_exe.ps1` | Windows PyInstaller `--noconsole --onedir --name VOID-X` packaging script with Qt bloat & headless_shell exclusions |
-| `.github/workflows/build-windows.yml` | GitHub Actions `windows-latest` build, exact size reporting, `-mx=7` ZIP, and Release `v4.0.0` publisher |
+| [`app/main.js`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/app/main.js) | Electron entry point, live VOID-X subsystem wiring, 30/30 `voidx:*` IPC handlers, banking auto-pause (`GetWindowTextW` + process), `Ctrl+Alt+X` Emergency Kill-Switch, 30-day `voidx-temp` cleanup, overlay `mark()` labels |
+| [`app/preload.js`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/app/preload.js) | Allowlisted `window.voidx` + `window.sky` contextBridge IPC |
+| [`app/voidx-agent.js`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/app/voidx-agent.js) | 18-action agent orchestrator, `smartWaitCount` (15s initial → `T/2`), single-approval `run_workflow`, visible `replyText` emission, 3-same-error hint |
+| [`app/voidx-action-map.js`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/app/voidx-action-map.js) | Safe mapper from VOID-X 18 actions to OpenSky `validate(steps)` (`uia_click→click`, `hotkey→press`, `scroll→dy`, `overlay_label→label`, `open` fast-path) |
+| [`app/prompts-defaults.js`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/app/prompts-defaults.js) | `APP_VERSION = "6.0.1"`, immutable Layer 1 Zero-Trust prefix, 18-action schema, `24,000`-char Master Prompt ceiling (`12,000+`), factory defaults |
+| [`app/memory.js`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/app/memory.js) | Exact 6-step `buildApiCallPayload()`, explicit-trigger `TempScratchpad` (4th-call compaction, unique filenames, crash recovery by name), path-contained `ImpVault` (OTP/banking blocked) |
+| [`app/secret-vault.js`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/app/secret-vault.js) | Windows DPAPI (`safeStorage`) encrypted vault; only `safeStorage://voidx/<ref>` stored in configs/notes |
+| [`app/voidx-config.js`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/app/voidx-config.js) | Atomic non-secret `voidx-config.json` (selected tier, VL/STT provider metadata, prompts, saved workflows) |
+| [`app/voidx-workflows.js`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/app/voidx-workflows.js) | Safe local workflow validator & strict `{{param}}` compiler (max 16 steps, all-or-nothing Gatekeeper) |
+| [`app/router.js`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/app/router.js) | 5-Tier Smart Router (`Auto`–`Max`), 8 presets, `16k–1M` max output token detection, `<0.1s` failover, `401/403` skip, `1s→64s` backoff, safe `fetchModels` parsing |
+| [`app/stt-pool.js`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/app/stt-pool.js) | External STT failover pool (Groq, Mistral, OpenAI-compatible, Localhost Whisper), RAM-only WAV buffers |
+| [`app/gatekeeper.js`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/app/gatekeeper.js) + [`app/audit.js`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/app/audit.js) | Hard-coded Layer 2 & 3 Zero-Trust Gatekeeper, banking/password window detector, secret-masking audit logger |
+| [`app/browser-engine.js`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/app/browser-engine.js) + [`app/powershell.js`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/app/powershell.js) | Isolated Playwright Chromium (`--headless=new`, auto-wipe, immutable 5-task full restart) + gatekept PowerShell runner with process-tree kill |
+| [`app/bar.html`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/app/bar.html) + [`app/voidx-ui.js`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/app/voidx-ui.js) + [`app/voidx-ui.css`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/app/voidx-ui.css) | 4-state animated Siri-style AI Orb, 5-Tier Pill, Browser Globe popover, Status Bar, `#voidx-reply` card, RAM-only WAV Mic recorder, 5-tab Settings Panel |
+| [`app/bar-bounds.js`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/app/bar-bounds.js) + [`app/updates.js`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/app/updates.js) | `520px` max bar width (no panel clipping) + hard-disabled upstream OpenSky auto-update |
+| [`.github/workflows/build-voidx-v6-0-1.yml`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/.github/workflows/build-voidx-v6-0-1.yml) | Windows x64 CI build (Node 24, C# `opensky-controls.exe`, Playwright Chromium, 4× test passes, `7z -mx=7` ZIP, Release `v6.0.1` publisher) |
 
-## Running Tests
+## Running Tests (`v6.0.1`)
 
 ```bash
-pip install -r requirements.txt
-pytest -v
-python main.py --self-test
+git checkout v6-opensky-fork
+node --test test/voidx-v5.test.js test/voidx-v6.test.js test/bar-bounds.test.js
 ```
 
-## License
+> *Note: Legacy Python + PySide6 source code for `v3.3.1`, `v4.0.0`, and `v4.0.1` remains preserved untouched on branch `main` (and all older Releases remain intact).*
 
-MIT License — see [LICENSE](LICENSE).
+## License & Attribution
+
+MIT License — see [`LICENSE`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/LICENSE) and [`THIRD_PARTY_NOTICES.md`](https://github.com/rupakdutta0/VOID-X/blob/v6-opensky-fork/THIRD_PARTY_NOTICES.md).
+Copyright (c) 2026 **Saad Kamal and Opensky contributors**; VOID-X modifications Copyright (c) 2026 **VOID-X contributors**.
