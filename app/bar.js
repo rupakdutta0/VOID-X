@@ -43,11 +43,13 @@ function wantedWidth() {
   const vxModal = $("voidx-modal");
   const vxPop = $("voidx-browser-pop");
   const vxAppr = $("voidx-approval");
+  const vxReply = $("voidx-reply");
   if (
     (vxPanel && !vxPanel.hidden) ||
     (vxModal && !vxModal.hidden) ||
     (vxPop && !vxPop.hidden) ||
-    (vxAppr && !vxAppr.hidden)
+    (vxAppr && !vxAppr.hidden) ||
+    (vxReply && !vxReply.hidden)
   )
     return 500;
   if (!$("sheet").hidden || !$("settings").hidden) return 460;

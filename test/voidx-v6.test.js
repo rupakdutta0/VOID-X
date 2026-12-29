@@ -50,13 +50,13 @@ function makeTempDir(prefix = "voidx-v6-test-") {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
-test("PDF Section 2: v6.0.0 version, MIT OpenSky license preservation, no auto-update & no dead stubs", () => {
-  assert.equal(APP_VERSION, "6.0.0");
+test("PDF Section 2: v6.0.1 version, MIT OpenSky license preservation, no auto-update & no dead stubs", () => {
+  assert.equal(APP_VERSION, "6.0.1");
   assert.ok(MAX_MASTER_PROMPT_CHARS >= 12000);
   assert.equal(ALLOWED_VOIDX_ACTIONS.length, 18);
 
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
-  assert.equal(pkg.version, "6.0.0");
+  assert.equal(pkg.version, "6.0.1");
   assert.equal(pkg.productName, "VOID-X");
   assert.equal(pkg.build.publish, undefined);
 
@@ -68,7 +68,7 @@ test("PDF Section 2: v6.0.0 version, MIT OpenSky license preservation, no auto-u
   const notices = fs.readFileSync(path.join(ROOT, "THIRD_PARTY_NOTICES.md"), "utf8");
   assert.ok(notices.includes("saadkamal/opensky"));
   assert.ok(notices.includes("84ee4f2"));
-  assert.ok(notices.includes("6.0.0"));
+  assert.ok(notices.includes("6.0.1"));
 
   const mainSrc = fs.readFileSync(path.join(ROOT, "app", "main.js"), "utf8");
   assert.ok(!mainSrc.includes("void voidxRouter;"), "No dead void stubs allowed in v6.0.0");
@@ -445,4 +445,141 @@ test("PDF Section 7: Zero-Trust hard-block on untrusted actions and mandatory ap
     evaluateAction({ action: "powershell", command: "type $env:OPENAI_API_KEY" }, { origin: "user" }).status,
     "BLOCK",
   );
+});
+
+test("v6.0.1 regression fixes: action mapper, validate(), no double-approval, path traversal, smart_wait, fetchModels, bar-bounds & STT UI", async () => {
+  const { mapVoidXActionToOpenSky } = require("../app/voidx-action-map");
+  const { validate } = require("../app/commands");
+  const { BarBounds } = require("../app/bar-bounds");
+
+  // 1. Action mapper fixes v6.0.0 spread-overwrite & hotkey/scroll/open fast-path bugs
+  const uia = mapVoidXActionToOpenSky({ action: "uia_click", x: 300, y: 400 });
+  assert.equal(uia.action, "click");
+  assert.deepEqual(validate([uia]), [{ action: "click", x: 300, y: 400 }]);
+
+  const hk = mapVoidXActionToOpenSky({ action: "hotkey", keys: "ctrl+l" });
+  assert.equal(hk.action, "press");
+  assert.equal(validate([hk])[0].action, "press");
+
+  const sc = mapVoidXActionToOpenSky({ action: "scroll", direction: "up", amount: 500 });
+  assert.equal(sc.action, "scroll");
+  assert.equal(sc.dy, -500);
+  assert.equal(validate([sc])[0].dy, -500);
+
+  const lbl = mapVoidXActionToOpenSky({ action: "overlay_label", x: 10, y: 20, label: "Click here" });
+  assert.equal(lbl.action, "label");
+  assert.equal(validate([lbl])[0].text, "Click here");
+
+  const openNote = mapVoidXActionToOpenSky({ action: "uia_click", target: "open notepad", localFastPath: true });
+  assert.equal(openNote.action, "open");
+
+  const dragRes = mapVoidXActionToOpenSky({ action: "drag", from_x: 10, from_y: 10, to_x: 200, to_y: 200 });
+  assert.equal(dragRes.unsupported, true);
+
+  // 2. BarBounds allows 500px panel without clipping to 480px
+  const bb = new BarBounds();
+  const placed = bb.place({ x: 0, y: 0, width: 1920, height: 1080 }, null, { width: 500, height: 400 });
+  assert.equal(placed.width, 500);
+
+  // 3. ImpVault blocks path traversal & arbitrary absolute paths outside voidx-imp
+  const dir = makeTempDir("voidx-v601-");
+  try {
+    const imp = new ImpVault(path.join(dir, "voidx-imp"));
+    imp.saveNote("safe", "Hello safe note");
+    const outsideFile = path.join(dir, "outside.txt");
+    fs.writeFileSync(outsideFile, "TOP_SECRET", "utf8");
+    assert.throws(() => imp.readNote(outsideFile), /escapes voidx-imp/);
+    assert.throws(() => imp.updateNote(outsideFile, "hacked"), /escapes voidx-imp/);
+    assert.throws(() => imp.deleteNote(outsideFile), /escapes voidx-imp/);
+    assert.equal(fs.readFileSync(outsideFile, "utf8"), "TOP_SECRET");
+
+    // 4. TempScratchpad.start() never overwrites same-minute duplicate slug
+    const temp = new TempScratchpad(path.join(dir, "voidx-temp"));
+    const p1 = temp.start("same-task", "First");
+    const p2 = temp.start("same-task", "Second");
+    assert.notEqual(p1, p2);
+    assert.equal(fs.existsSync(p1), true);
+    assert.equal(fs.existsSync(p2), true);
+
+    // 5. smart_wait waits <=15s on FIRST wait even after recentSteps is non-empty, then T/2
+    const waits = [];
+    const agent = new VoidXAgent({
+      configStore: { data: { selectedTier: "Auto", vlProviders: [] }, getActiveMasterPrompt: () => "" },
+      router: { routeChat: async () => ({ content: "{}" }) },
+      temp,
+      imp,
+      browser: {},
+      powershell: new PowerShellRunner({}),
+      sleep: async (ms) => { waits.push(ms / 1000); },
+    });
+    agent.recentSteps = [{ role: "user", content: "1" }, { role: "assistant", content: "2" }];
+    await agent._executeSingleAction({ action: "smart_wait", estimated_seconds: 120 });
+    await agent._executeSingleAction({ action: "smart_wait", estimated_seconds: 120 });
+    assert.deepEqual(waits, [15, 60]);
+
+    // 6. run_workflow prompts user approval EXACTLY ONCE (no double-prompt on steps!)
+    let approvalCalls = 0;
+    const wfStore = {
+      data: { allowedDomains: [] },
+      getWorkflow: () => ({
+        id: "wf-del",
+        name: "Cleanup",
+        steps: [{ action: "powershell", command: "Remove-Item C:\\temp\\foo.txt" }],
+      }),
+    };
+    const wfAgent = new VoidXAgent({
+      configStore: wfStore,
+      temp,
+      imp,
+      browser: {},
+      powershell: { run: async () => ({ ok: true, status: "ok", message: "done" }) },
+      approve: async () => { approvalCalls++; return true; },
+    });
+    const wfRes = await wfAgent._executeSingleAction({ action: "run_workflow", workflow: "wf-del" }, { origin: "user" });
+    assert.equal(wfRes.ok, true);
+    assert.equal(approvalCalls, 1);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  // 7. Destructive UI click requires approval even when reviewMode === "never"
+  assert.equal(
+    evaluateAction({ action: "click", label: "Delete Account" }, { origin: "user", reviewMode: "never" }).status,
+    "REQUIRE_APPROVAL",
+  );
+  assert.equal(
+    evaluateAction({ action: "uia_click", target: "Uninstall App" }, { origin: "user", reviewMode: "never" }).status,
+    "REQUIRE_APPROVAL",
+  );
+
+  // 8. SmartRouter.fetchModels handles non-JSON HTTP 200 gracefully without raw SyntaxError
+  const origFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      text: async () => "<html>Bad Gateway</html>",
+    });
+    const router = new SmartRouter();
+    await assert.rejects(
+      () => router.fetchModels({ base_url: "https://example.com/v1", model_name: "m" }),
+      /Non-JSON response/,
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  // 9. UI & main.js v6.0.1 integrity checks
+  const barHtml = fs.readFileSync(path.join(ROOT, "app", "bar.html"), "utf8");
+  assert.ok(barHtml.includes('id="voidx-reply"'));
+  const uiJs = fs.readFileSync(path.join(ROOT, "app", "voidx-ui.js"), "utf8");
+  assert.ok(uiJs.includes("encodePcmToWav"));
+  assert.ok(uiJs.includes("voidx:sttTranscribe"));
+  assert.ok(uiJs.includes("showReplyCard"));
+  assert.ok(uiJs.includes("browserErrMsg"));
+  assert.ok(uiJs.includes("guessPresetMaxTokens"));
+  const mainJs = fs.readFileSync(path.join(ROOT, "app", "main.js"), "utf8");
+  assert.ok(mainJs.includes("mapVoidXActionToOpenSky"));
+  assert.ok(mainJs.includes("skipVoidxGate"));
+  assert.ok(mainJs.includes("mark(mapped)"));
 });

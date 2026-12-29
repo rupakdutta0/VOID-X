@@ -47,7 +47,7 @@ const {
 const { Updates } = require("../app/updates");
 
 test("v5.0 branding, license, auto-update disabled & Master Prompt limit", () => {
-  assert.equal(APP_VERSION, "6.0.0");
+  assert.equal(APP_VERSION, "6.0.1");
   assert.ok(MAX_MASTER_PROMPT_CHARS >= 12000);
   assert.equal(ALLOWED_VOIDX_ACTIONS.length, 18);
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, "../package.json"), "utf8"));

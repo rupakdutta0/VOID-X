@@ -87,7 +87,13 @@ class TempScratchpad {
   start(title, goalPlan = "") {
     fs.mkdirSync(this.baseDir, { recursive: true });
     this.slug = slugify(title);
-    this.filePath = path.join(this.baseDir, `${timestampPrefix()}_${this.slug}.md`);
+    const stem = `${timestampPrefix()}_${this.slug}`;
+    let candidate = path.join(this.baseDir, `${stem}.md`);
+    let suffix = 2;
+    while (fs.existsSync(candidate)) {
+      candidate = path.join(this.baseDir, `${stem}_${suffix++}.md`);
+    }
+    this.filePath = candidate;
     this.callCounter = 1;
     this.goalPlan = String(goalPlan || title);
     this.done = [];
@@ -302,28 +308,35 @@ class ImpVault {
       .map((name) => ({ name, path: path.join(this.vaultDir, name) }));
   }
 
+  _resolveSafeNotePath(nameOrPath) {
+    const raw = String(nameOrPath || "").trim();
+    if (!raw) throw Error("Note name is required.");
+    const vaultRoot = path.resolve(this.vaultDir);
+    const target = path.isAbsolute(raw)
+      ? path.resolve(raw)
+      : path.resolve(vaultRoot, path.basename(raw));
+    const rel = path.relative(vaultRoot, target);
+    if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) {
+      throw Error("Imp Vault access denied: path escapes voidx-imp directory.");
+    }
+    return target;
+  }
+
   readNote(nameOrPath) {
-    const target = path.isAbsolute(nameOrPath)
-      ? nameOrPath
-      : path.join(this.vaultDir, path.basename(nameOrPath));
-    return fs.readFileSync(target, "utf8");
+    return fs.readFileSync(this._resolveSafeNotePath(nameOrPath), "utf8");
   }
 
   updateNote(nameOrPath, content) {
     if (isOtpOrBankingInfo(content)) {
       throw Error("Imp Vault rejected update: OTPs and banking details are forbidden.");
     }
-    const target = path.isAbsolute(nameOrPath)
-      ? nameOrPath
-      : path.join(this.vaultDir, path.basename(nameOrPath));
+    const target = this._resolveSafeNotePath(nameOrPath);
     fs.writeFileSync(target, sanitizeSecrets(content), "utf8");
     return target;
   }
 
   deleteNote(nameOrPath) {
-    const target = path.isAbsolute(nameOrPath)
-      ? nameOrPath
-      : path.join(this.vaultDir, path.basename(nameOrPath));
+    const target = this._resolveSafeNotePath(nameOrPath);
     if (fs.existsSync(target)) {
       fs.unlinkSync(target);
       return true;

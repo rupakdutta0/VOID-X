@@ -111,6 +111,7 @@ class VoidXAgent {
     this.lastBrowsingSource = "";
     this.recentSteps = [];
     this.recentErrors = [];
+    this.smartWaitCount = 0;
     this.lastStatus = {
       orbState: "idle",
       tier: configStore?.data?.selectedTier || "Auto",
@@ -142,7 +143,10 @@ class VoidXAgent {
     });
   }
 
-  async _executeSingleAction(action, { origin = "user", signal, reviewMode = "matters" } = {}) {
+  async _executeSingleAction(
+    action,
+    { origin = "user", signal, reviewMode = "matters", skipApproval = false } = {},
+  ) {
     signal?.throwIfAborted();
     const decision = evaluateAction(action, {
       origin,
@@ -155,7 +159,7 @@ class VoidXAgent {
       return { ok: false, status: "blocked", message: decision.reason };
     }
 
-    if (decision.status === "REQUIRE_APPROVAL") {
+    if (decision.status === "REQUIRE_APPROVAL" && !skipApproval) {
       const approved = await this.approve(decision.reason, action);
       signal?.throwIfAborted();
       if (approved !== true) {
@@ -202,7 +206,11 @@ class VoidXAgent {
 
       case "smart_wait": {
         const est = Number(action.estimated_seconds ?? action.seconds ?? 30);
-        const waitSec = this.recentSteps.length <= 1 ? Math.min(15, Math.max(1, est)) : calculateSmartWait(est);
+        const waitSec =
+          this.smartWaitCount === 0
+            ? Math.min(15, Math.max(1, Number.isFinite(est) && est > 0 ? est : 15))
+            : calculateSmartWait(est);
+        this.smartWaitCount += 1;
         this._emit({ message: `Smart wait ${waitSec}s…` });
         await this.sleep(waitSec * 1000, signal);
         return { ok: true, status: "ok", message: `Waited ${waitSec}s (smart_wait)` };
@@ -241,7 +249,12 @@ class VoidXAgent {
         const results = [];
         for (const step of compiled.steps) {
           signal?.throwIfAborted();
-          const r = await this._executeSingleAction(step, { origin, signal, reviewMode });
+          const r = await this._executeSingleAction(step, {
+            origin,
+            signal,
+            reviewMode,
+            skipApproval: true,
+          });
           results.push(r);
           if (!r.ok) {
             return { ok: false, status: r.status, message: `Workflow stopped at ${step.action}: ${r.message}` };
@@ -251,14 +264,16 @@ class VoidXAgent {
       }
 
       case "ask_user": {
-        this._emit({ orbState: "speaking", message: String(action.message || action.question || "Need your input") });
-        const reply = await this.askUser(String(action.message || action.question || "Confirm to continue?"));
-        return { ok: true, status: "ask_user", message: String(action.message || action.question || ""), reply };
+        const text = String(action.message || action.question || "Need your input");
+        this._emit({ orbState: "speaking", message: text.slice(0, 120), replyText: text });
+        const reply = await this.askUser(text);
+        return { ok: true, status: "ask_user", message: text, reply };
       }
 
       case "done": {
-        this._emit({ orbState: "speaking", message: String(action.message || "Done") });
-        return { ok: true, status: "done", message: String(action.message || "Done") };
+        const text = String(action.message || "Done");
+        this._emit({ orbState: "speaking", message: text.slice(0, 120), replyText: text });
+        return { ok: true, status: "done", message: text };
       }
 
       // Desktop UIA + pointer/keyboard actions delegated to OpenSky's native driver
@@ -270,7 +285,7 @@ class VoidXAgent {
       case "scroll":
       case "type":
       case "hotkey":
-        return this.desktopAct(action, { signal });
+        return this.desktopAct(action, { signal, skipVoidxGate: true });
 
       default:
         return { ok: false, status: "blocked", message: `Unhandled action '${act}'.` };
@@ -289,6 +304,7 @@ class VoidXAgent {
     const { signal } = ac;
     this.recentSteps = [];
     this.recentErrors = [];
+    this.smartWaitCount = 0;
     this.lastBrowsingDetails = "";
     this.lastBrowsingSource = "";
 
@@ -444,13 +460,24 @@ class VoidXAgent {
         } catch {}
       }
 
-      this._emit({ orbState: "idle", backoffSec: 0, message: finalMessage.slice(0, 120) || "Done" });
+      this._emit({
+        orbState: "idle",
+        backoffSec: 0,
+        message: finalMessage.slice(0, 120) || "Done",
+        replyText: finalMessage || "Done",
+      });
       return { ok: true, status: "done", message: finalMessage, rounds: round };
     } catch (err) {
       const msg = String(err?.message || err);
-      this.audit?.log("AGENT_ERROR", { message: msg });
-      this._emit({ orbState: "idle", backoffSec: 0, message: msg.slice(0, 120) });
-      return { ok: false, status: signal.aborted ? "aborted" : "error", message: msg };
+      const isAbort = Boolean(signal.aborted);
+      if (!isAbort) this.audit?.log("AGENT_ERROR", { message: msg });
+      this._emit({
+        orbState: "idle",
+        backoffSec: 0,
+        message: msg.slice(0, 120),
+        replyText: isAbort ? "" : `Error: ${msg}`,
+      });
+      return { ok: false, status: isAbort ? "aborted" : "error", message: msg };
     } finally {
       if (this.abortController === ac) this.abortController = null;
       this.running = false;

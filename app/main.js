@@ -795,6 +795,7 @@ const { STTPool } = require("./stt-pool");
 const { SecretVault } = require("./secret-vault");
 const { VoidXConfigStore } = require("./voidx-config");
 const { VoidXAgent } = require("./voidx-agent");
+const { mapVoidXActionToOpenSky } = require("./voidx-action-map");
 
 const voidxUserData =
   typeof app.getPath === "function"
@@ -851,15 +852,18 @@ const voidxRouter = new SmartRouter({
   getProviders: () => voidxConfig.data.vlProviders,
   getSecret: (ref) => voidxSecretVault.get(ref),
   onStatus: (st) => {
-    voidxSend("voidx:status", {
+    const patch = {
       tier: st.tier,
       provider: st.provider || "",
       model: st.model || "",
       tokenLimit: st.detectedMaxOutput || 0,
       backoffSec: st.backoffSec || 0,
-      orbState: st.state === "calling" || st.state === "backoff" ? "thinking" : undefined,
       message: st.state === "backoff" ? `Rate-limited, retrying in ${st.backoffSec}s` : st.model || "",
-    });
+    };
+    if (st.state === "calling" || st.state === "backoff") {
+      patch.orbState = "thinking";
+    }
+    voidxSend("voidx:status", patch);
   },
   onInvalidCleared: () => {
     try {
@@ -924,33 +928,41 @@ const voidxAgent = new VoidXAgent({
         thumbnailSize: { width: 1280, height: 720 },
       });
       const src = sources.find((s) => s.display_id === String(display?.id)) || sources[0];
-      const dataUrl = src?.thumbnail ? src.thumbnail.toDataURL() : "";
+      let dataUrl = "";
+      if (src?.thumbnail) {
+        try {
+          const jpegBuf = src.thumbnail.toJPEG(78);
+          dataUrl = `data:image/jpeg;base64,${jpegBuf.toString("base64")}`;
+        } catch {
+          dataUrl = src.thumbnail.toDataURL();
+        }
+      }
       const activeTitle = voidxActiveWindowLabel() || src?.name || "";
       return { dataUrl, controlsSummary: "", windowTitle: String(activeTitle || "") };
     } catch {
       return { dataUrl: "", controlsSummary: "", windowTitle: "" };
     }
   },
-  desktopAct: async (action) => {
-    const mapped = {
-      action: action.action === "uia_click" ? "click" : action.action,
-      ...action,
-    };
-    await act([mapped], action.localFastPath === true);
+  desktopAct: async (action, { skipVoidxGate = false } = {}) => {
+    const mapped = mapVoidXActionToOpenSky(action);
+    if (mapped?.unsupported) {
+      return { ok: false, status: "error", message: mapped.reason };
+    }
+    await act([mapped], action.localFastPath === true, undefined, skipVoidxGate);
     return { ok: true, status: "ok", message: `Executed ${action.action}` };
   },
   showOverlayLabel: (action) => {
     try {
-      voidxSend("mark", {
-        kind: "label",
-        x: Number(action.x || 500),
-        y: Number(action.y || 500),
-        text: String(action.text || action.label || ""),
-      });
+      const mapped = mapVoidXActionToOpenSky({ ...action, action: "overlay_label" });
+      if (typeof mark === "function") mark(mapped);
     } catch {}
   },
   askUser: async (message) => {
-    voidxSend("voidx:status", { orbState: "speaking", message: String(message || "") });
+    voidxSend("voidx:status", {
+      orbState: "speaking",
+      message: String(message || "").slice(0, 120),
+      replyText: String(message || ""),
+    });
     return { ok: true, reply: message };
   },
   approve: voidxRequestApproval,
@@ -2789,10 +2801,10 @@ function countInput() {
   }, 10);
   counting.unref?.();
 }
-async function act(steps, localOnly = false, checkCapture) {
+async function act(steps, localOnly = false, checkCapture, skipVoidxGate = false) {
   validate(steps);
-  // VOID-X v6.0.0: Layer 3 Zero-Trust Gatekeeper check before any desktop step executes.
-  for (const s of steps) {
+  // VOID-X v6.0.1: Layer 3 Zero-Trust Gatekeeper check before any desktop step executes.
+  if (!skipVoidxGate) for (const s of steps) {
     if (!s || typeof s !== "object") continue;
     const mappedAction =
       s.action === "press"

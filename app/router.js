@@ -567,8 +567,17 @@ class SmartRouter {
       const hint = isLocalUrl(url) ? " (is your local server running?)" : "";
       throw Error(String(err?.message || err) + hint);
     }
-    if (!resp.ok) throw Error(`HTTP ${resp.status} fetching ${url}`);
-    const payload = await resp.json();
+    const rawBody = await resp.text();
+    if (!resp.ok) {
+      const snippet = require("./audit").sanitizeSecrets(rawBody, key ? [key] : []).slice(0, 200);
+      throw Error(`HTTP ${resp.status} fetching ${url}${snippet ? `: ${snippet}` : ""}`);
+    }
+    let payload;
+    try {
+      payload = JSON.parse(rawBody);
+    } catch {
+      throw Error(`Non-JSON response from ${url}`);
+    }
     const list = Array.isArray(payload?.data)
       ? payload.data
       : Array.isArray(payload?.models)

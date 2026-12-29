@@ -1,0 +1,139 @@
+// VOID-X v6.0.1 — Safe Action Mapper from VOID-X 18-action schema to OpenSky validate(steps)
+// Fixes v6.0.0 bug where `{ action: ..., ...action }` overwrote `uia_click` back and
+// rejected `hotkey`, `scroll` (direction/amount), `drag`, and local fast-path commands.
+
+const { normalizeShortcut } = require("./commands");
+
+const LOCAL_OPEN_MAP = {
+  notepad: "Notepad",
+  calculator: "Calculator",
+  desktop: "File Explorer",
+  downloads: "File Explorer",
+  documents: "File Explorer",
+  pictures: "File Explorer",
+  videos: "File Explorer",
+};
+
+function clampCoord(val, fallback = 500) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(1000, Math.round(n)));
+}
+
+function mapScrollDy(action) {
+  if (Number.isFinite(Number(action.dy))) {
+    return Math.max(-3000, Math.min(3000, Math.round(Number(action.dy))));
+  }
+  const amount = Math.abs(Number(action.amount ?? action.pixels ?? 400)) || 400;
+  const dir = String(action.direction || "down").toLowerCase();
+  const signed = dir === "up" ? -amount : amount;
+  return Math.max(-3000, Math.min(3000, Math.round(signed)));
+}
+
+function mapVoidXActionToOpenSky(action) {
+  if (!action || typeof action !== "object") {
+    throw Error("Invalid action object.");
+  }
+  const raw = String(action.action || "").trim();
+
+  // Fast local UI command phrases ("open notepad", "open calculator", etc.)
+  if (action.localFastPath && typeof action.target === "string") {
+    const low = action.target.trim().toLowerCase();
+    for (const [key, appName] of Object.entries(LOCAL_OPEN_MAP)) {
+      if (low === `open ${key}`) {
+        return { action: "open", text: appName };
+      }
+    }
+  }
+
+  switch (raw) {
+    case "uia_click":
+    case "click": {
+      const step = { action: "click" };
+      if (action.x != null && action.y != null) {
+        step.x = clampCoord(action.x);
+        step.y = clampCoord(action.y);
+      }
+      if (typeof action.text === "string" && action.text.trim()) {
+        step.text = action.text.trim().slice(0, 5000);
+      }
+      return step;
+    }
+
+    case "double_click":
+    case "right_click": {
+      const step = { action: raw };
+      if (action.x != null && action.y != null) {
+        step.x = clampCoord(action.x);
+        step.y = clampCoord(action.y);
+      }
+      return step;
+    }
+
+    case "scroll": {
+      const step = { action: "scroll", dy: mapScrollDy(action) };
+      if (action.x != null && action.y != null) {
+        step.x = clampCoord(action.x);
+        step.y = clampCoord(action.y);
+      }
+      return step;
+    }
+
+    case "type": {
+      const text = String(action.text ?? "");
+      if (!text) throw Error("type action requires non-empty text.");
+      return { action: "type", text: text.slice(0, 5000) };
+    }
+
+    case "hotkey":
+    case "press": {
+      const rawKey = String(action.keys ?? action.hotkey ?? action.key ?? action.text ?? "").trim();
+      if (!rawKey) throw Error("hotkey action requires key combination.");
+      const normalized = normalizeShortcut(rawKey);
+      return { action: "press", text: normalized };
+    }
+
+    case "overlay_label":
+    case "label": {
+      const text = String(action.text ?? action.label ?? "").trim();
+      if (!text) throw Error("overlay_label requires text.");
+      return {
+        action: "label",
+        x: clampCoord(action.x),
+        y: clampCoord(action.y),
+        text: text.slice(0, 5000),
+      };
+    }
+
+    case "drag": {
+      // OpenSky's native validator has no raw drag verb; return an explicit unsupported error
+      // rather than crashing validate() silently. Callers may execute drag via PowerShell/UI fallback.
+      return {
+        unsupported: true,
+        reason: "Native drag gesture is not supported by OpenSky validate(); use PowerShell/coordinates.",
+        from: { x: clampCoord(action.from_x ?? action.x), y: clampCoord(action.from_y ?? action.y) },
+        to: { x: clampCoord(action.to_x ?? action.x), y: clampCoord(action.to_y ?? action.y) },
+      };
+    }
+
+    case "open": {
+      const text = String(action.text ?? action.app ?? "").trim();
+      if (!text) throw Error("open action requires app name.");
+      return { action: "open", text };
+    }
+
+    case "wait": {
+      const seconds = Math.max(1, Math.min(30, Math.round(Number(action.seconds ?? 1))));
+      return { action: "wait", seconds };
+    }
+
+    default:
+      throw Error(`Cannot map VOID-X action '${raw}' to OpenSky desktop action.`);
+  }
+}
+
+module.exports = {
+  mapVoidXActionToOpenSky,
+  clampCoord,
+  mapScrollDy,
+};

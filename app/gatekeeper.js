@@ -246,13 +246,16 @@ function evaluateAction(
     };
   }
 
+  const uiText = String(action.intent || action.label || action.target || "");
   if (
     ["click", "uia_click", "type", "browser_act"].includes(act) &&
-    EXTERNAL_COMM_OR_PAY_RE.test(String(action.intent || action.label || ""))
+    (EXTERNAL_COMM_OR_PAY_RE.test(uiText) ||
+      DESTRUCTIVE_OR_SYSTEM_RE.test(uiText) ||
+      /\b(delete|remove|format|uninstall|registry)\b/i.test(uiText))
   ) {
     return {
       status: "REQUIRE_APPROVAL",
-      reason: `Approval required for send/pay/upload action: ${action.intent || action.label}`,
+      reason: `Approval required for sensitive UI action: ${uiText}`,
     };
   }
 

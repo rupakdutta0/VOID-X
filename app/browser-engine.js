@@ -87,9 +87,15 @@ class PlaywrightBrowserEngine {
       "--no-first-run",
       "--mute-audio",
     ];
+    if (this.headless) args.push("--headless=new");
+    const pwDir = process.env.PLAYWRIGHT_BROWSERS_PATH || "";
+    const hasHeadlessShell =
+      pwDir &&
+      fs.existsSync(pwDir) &&
+      fs.readdirSync(pwDir).some((name) => name.startsWith("chromium_headless_shell"));
     this.server = await pw.chromium.launchServer({
       headless: this.headless,
-      channel: this.headless ? "chromium" : undefined,
+      channel: this.headless && hasHeadlessShell ? "chromium" : undefined,
       args,
     });
     const proc = this.server.process?.();

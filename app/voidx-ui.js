@@ -19,7 +19,7 @@
   const STT_PRESETS = ["Groq", "Mistral", "OpenAI-compatible", "Localhost Whisper"];
 
   let state = {
-    version: "6.0.0",
+    version: "6.0.1",
     selectedTier: "Auto",
     vlProviders: [],
     sttProviders: [],
@@ -46,6 +46,8 @@
   let toastErr = false;
   let backoffTimer = null;
   let backoffRemaining = 0;
+  let browserErrMsg = "";
+  let sttRec = null;
 
   const byId = (id) => document.getElementById(id);
   const orbEl = byId("voidx-orb");
@@ -56,6 +58,7 @@
   const modalEl = byId("voidx-modal");
   const browserPopEl = byId("voidx-browser-pop");
   const approvalEl = byId("voidx-approval");
+  const replyEl = byId("voidx-reply");
   const promptInput = byId("prompt");
 
   function el(tag, attrs = {}, ...children) {
@@ -136,6 +139,50 @@
         bEl.hidden = true;
       }
     }
+    if (st.replyText !== undefined) {
+      showReplyCard(st.replyText);
+    }
+  }
+
+  function showReplyCard(text) {
+    if (!replyEl) return;
+    const msg = String(text || "").trim();
+    if (!msg) {
+      replyEl.hidden = true;
+      replyEl.replaceChildren();
+      requestResize();
+      return;
+    }
+    replyEl.replaceChildren(
+      el(
+        "div",
+        { class: "vx-head-row" },
+        el("strong", {}, msg.startsWith("Error:") ? "VOID-X Error" : "VOID-X"),
+        el(
+          "button",
+          {
+            type: "button",
+            class: "vx-btn",
+            onclick: () => {
+              replyEl.hidden = true;
+              requestResize();
+            },
+          },
+          "Dismiss",
+        ),
+      ),
+      el("div", { class: "vx-reply-text" }, msg),
+    );
+    replyEl.hidden = false;
+    requestResize();
+  }
+
+  function guessPresetMaxTokens(modelName) {
+    const ml = String(modelName || "").toLowerCase();
+    if (/(1m|gemini-2\.5|gemini-2\.0|claude-3\.7|claude-4|o3|o4|deepseek-r1)/.test(ml))
+      return 65536;
+    if (/(gpt-4\.1|gpt-5|sonnet|opus|qwen3|mistral-large)/.test(ml)) return 32768;
+    return 16384;
   }
 
   function startBackoffCountdown(sec) {
@@ -235,6 +282,7 @@
       nameIn.value = presetSel.value;
       urlIn.value = p.base_url || "";
       modelIn.value = pool === "stt" ? p.default_stt_model || "whisper-1" : p.default_model || "";
+      maxTokIn.value = String(guessPresetMaxTokens(modelIn.value));
       if (Array.isArray(p.tier_tags)) tiersIn.value = p.tier_tags.join(",");
     };
     presetSel.addEventListener("change", applyPreset);
@@ -525,6 +573,7 @@
             onclick: async () => {
               const def = await vx.invoke("voidx:promptReset");
               promptArea.value = def;
+              countEl.textContent = `${def.length} / ${state.maxMasterPromptChars || 24000} chars`;
               await refreshState();
               setToast("Master Prompt reset to factory default.");
             },
@@ -560,8 +609,21 @@
   }
 
   function renderImpVaultTab() {
-    const titleIn = el("input", { class: "vx-input", placeholder: "Note name (e.g. server-settings)", value: selectedImpName });
-    const bodyArea = el("textarea", { class: "vx-textarea", placeholder: "Permanent note content (OTP/banking blocked; secrets as references only)…" });
+    const titleIn = el("input", {
+      class: "vx-input",
+      placeholder: "Note name (e.g. server-settings)",
+      value: selectedImpName,
+      oninput: (e) => {
+        selectedImpName = e.target.value;
+      },
+    });
+    const bodyArea = el("textarea", {
+      class: "vx-textarea",
+      placeholder: "Permanent note content (OTP/banking blocked; secrets as references only)…",
+      oninput: (e) => {
+        selectedImpContent = e.target.value;
+      },
+    });
     bodyArea.value = selectedImpContent;
 
     const noteItems = (state.impNotes || []).map((n) =>
@@ -795,12 +857,13 @@
     browserPopEl.replaceChildren(
       el("div", { class: "vx-head-row" },
         el("strong", {}, "Private Playwright Chromium"),
-        el("button", { type: "button", class: "vx-btn", onclick: () => { browserPopEl.hidden = true; requestResize(); } }, "Close"),
+        el("button", { type: "button", class: "vx-btn", onclick: () => { browserErrMsg = ""; browserPopEl.hidden = true; requestResize(); } }, "Close"),
       ),
       el("div", { class: "vx-sub" },
         `Status: ${br.running ? "Running" : "Idle"} · Tasks: ${br.tasksSinceRestart || 0}/${br.restartLimit || 5} · Restarts: ${br.totalRestarts || 0}`,
       ),
       el("div", { class: "vx-sub" }, br.currentUrl ? `Current: ${br.currentUrl}` : "Personal Chrome/Edge profile never touched."),
+      browserErrMsg ? el("div", { class: "vx-toast err" }, browserErrMsg) : null,
       el("div", { class: "vx-row", style: "margin-top:6px" },
         urlIn,
         el("button", {
@@ -808,21 +871,143 @@
           class: "vx-btn pri",
           onclick: async () => {
             try {
+              browserErrMsg = "";
               await vx.invoke("voidx:browserOpen", urlIn.value);
               await refreshState();
               renderBrowserPopover();
             } catch (err) {
-              setToast(err.message || String(err), true);
+              browserErrMsg = err.message || String(err);
+              renderBrowserPopover();
             }
           },
         }, "Open"),
       ),
       el("div", { class: "vx-row", style: "margin-top:6px" },
-        el("button", { type: "button", class: "vx-btn", onclick: async () => { await vx.invoke("voidx:browserRestart"); await refreshState(); renderBrowserPopover(); } }, "Restart Process"),
-        el("button", { type: "button", class: "vx-btn bad", onclick: async () => { await vx.invoke("voidx:browserClose"); await refreshState(); renderBrowserPopover(); } }, "Wipe & Close"),
+        el("button", { type: "button", class: "vx-btn", onclick: async () => { browserErrMsg = ""; await vx.invoke("voidx:browserRestart"); await refreshState(); renderBrowserPopover(); } }, "Restart Process"),
+        el("button", { type: "button", class: "vx-btn bad", onclick: async () => { browserErrMsg = ""; await vx.invoke("voidx:browserClose"); await refreshState(); renderBrowserPopover(); } }, "Wipe & Close"),
       ),
     );
     requestResize();
+  }
+
+  // ---------- RAM-only PCM -> 16-bit Mono WAV Recorder for External STT Pool ----------
+  function encodePcmToWav(floatChunks, sampleRate) {
+    let totalLen = 0;
+    for (const c of floatChunks) totalLen += c.length;
+    const pcm = new Float32Array(totalLen);
+    let offset = 0;
+    for (const c of floatChunks) {
+      pcm.set(c, offset);
+      offset += c.length;
+    }
+    const targetRate = 16000;
+    const ratio = sampleRate / targetRate;
+    const outLen = Math.max(1, Math.floor(pcm.length / ratio));
+    const buf = new ArrayBuffer(44 + outLen * 2);
+    const view = new DataView(buf);
+    const writeStr = (pos, s) => {
+      for (let i = 0; i < s.length; i++) view.setUint8(pos + i, s.charCodeAt(i));
+    };
+    writeStr(0, "RIFF");
+    view.setUint32(4, 36 + outLen * 2, true);
+    writeStr(8, "WAVE");
+    writeStr(12, "fmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, targetRate, true);
+    view.setUint32(28, targetRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, "data");
+    view.setUint32(40, outLen * 2, true);
+    for (let i = 0; i < outLen; i++) {
+      const idx = Math.min(pcm.length - 1, Math.floor(i * ratio));
+      const s = Math.max(-1, Math.min(1, pcm[idx]));
+      view.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    }
+    return new Uint8Array(buf);
+  }
+
+  async function stopSttRecording(transcribe = true) {
+    if (!sttRec) return;
+    const rec = sttRec;
+    sttRec = null;
+    try { rec.node?.disconnect(); } catch {}
+    try { rec.source?.disconnect(); } catch {}
+    try { rec.stream?.getTracks().forEach((t) => t.stop()); } catch {}
+    try { await rec.ctx?.close(); } catch {}
+    if (orbEl) {
+      orbEl.style.setProperty("--orb-scale", "1");
+      orbEl.dataset.state = "idle";
+    }
+    if (!transcribe || !rec.chunks.length) return;
+    try {
+      updateStatusBar({ orbState: "thinking", message: "Transcribing (RAM WAV)…" });
+      const wav = encodePcmToWav(rec.chunks, rec.sampleRate || 16000);
+      const res = await vx.invoke("voidx:sttTranscribe", wav);
+      const text = String(res?.text || "").trim();
+      if (text && promptInput) {
+        promptInput.value = text;
+        const hasEnabledVL = (state.vlProviders || []).some((p) => p.enabled && p.status !== "invalid_key");
+        if (hasEnabledVL) {
+          promptInput.value = "";
+          vx.invoke("voidx:run", text).catch((err) => {
+            updateStatusBar({ orbState: "idle", message: err.message || String(err), replyText: `Error: ${err.message || err}` });
+          });
+        } else {
+          updateStatusBar({ orbState: "idle", message: "Transcribed — add a VL provider to run" });
+        }
+      } else {
+        updateStatusBar({ orbState: "idle", message: "No speech detected" });
+      }
+    } catch (err) {
+      updateStatusBar({
+        orbState: "idle",
+        message: "STT failed",
+        replyText: `Error: ${err.message || err}`,
+      });
+    }
+  }
+
+  async function toggleSttRecording() {
+    if (sttRec) {
+      await stopSttRecording(true);
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      let ctx;
+      try {
+        ctx = new AudioContext({ sampleRate: 16000 });
+      } catch {
+        // Bluetooth/USB headsets on Windows may reject fixed 16k sample rates.
+        ctx = new AudioContext();
+      }
+      const source = ctx.createMediaStreamSource(stream);
+      const node = ctx.createScriptProcessor(4096, 1, 1);
+      const chunks = [];
+      node.onaudioprocess = (ev) => {
+        const inputData = ev.inputBuffer.getChannelData(0);
+        chunks.push(new Float32Array(inputData));
+        let sum = 0;
+        for (let i = 0; i < inputData.length; i += 8) sum += inputData[i] * inputData[i];
+        const rms = Math.sqrt(sum / Math.max(1, inputData.length / 8));
+        if (orbEl) {
+          orbEl.style.setProperty("--orb-scale", String(Math.min(1.28, 1 + rms * 2.2)));
+        }
+      };
+      source.connect(node);
+      node.connect(ctx.destination);
+      sttRec = { stream, ctx, source, node, chunks, sampleRate: ctx.sampleRate || 16000 };
+      updateStatusBar({ orbState: "listening", message: "Listening (RAM WAV)… click Mic to stop" });
+    } catch (err) {
+      updateStatusBar({
+        orbState: "idle",
+        message: "Mic unavailable",
+        replyText: `Error: Microphone failed — ${err.message || err}`,
+      });
+    }
   }
 
   // Event bindings
@@ -844,6 +1029,7 @@
       modalEl.hidden = true;
       browserPopEl.hidden = !browserPopEl.hidden;
       if (!browserPopEl.hidden) {
+        browserErrMsg = "";
         await refreshState();
         renderBrowserPopover();
       } else {
@@ -870,16 +1056,38 @@
     });
   }
 
-  // Hook Stop button to also abort VOID-X agent + PowerShell immediately
+  // Wire Mic button (#go) to external STT Pool ONLY when enabled & input box is empty;
+  // typed chat ALWAYS works even when STT Pool is completely empty!
+  const goBtn = byId("go");
+  if (goBtn && promptInput) {
+    goBtn.addEventListener(
+      "click",
+      (ev) => {
+        const hasText = Boolean(promptInput.value.trim());
+        const hasEnabledSTT = (state.sttProviders || []).some(
+          (p) => p.enabled && p.status !== "invalid_key",
+        );
+        if (!hasText && (sttRec || hasEnabledSTT)) {
+          ev.preventDefault();
+          ev.stopImmediatePropagation();
+          toggleSttRecording();
+        }
+      },
+      true,
+    );
+  }
+
+  // Hook Stop button to abort VOID-X agent, PowerShell & active RAM STT recording immediately
   const stopBtn = byId("stop");
   if (stopBtn) {
     stopBtn.addEventListener("click", () => {
+      stopSttRecording(false).catch(() => {});
       vx.invoke("voidx:stop").catch(() => {});
     });
   }
 
   // Route command form submit to VOID-X Agent ONLY when custom VL providers are enabled;
-  // otherwise seamlessly let OpenSky's native command pipeline handle it.
+  // STT is 100% optional — typed chat ALWAYS goes straight to VL!
   const cmdForm = byId("command");
   if (cmdForm && promptInput) {
     cmdForm.addEventListener(
@@ -892,7 +1100,11 @@
           ev.stopImmediatePropagation();
           promptInput.value = "";
           vx.invoke("voidx:run", text).catch((err) => {
-            updateStatusBar({ orbState: "idle", message: err.message || String(err) });
+            updateStatusBar({
+              orbState: "idle",
+              message: err.message || String(err),
+              replyText: `Error: ${err.message || err}`,
+            });
           });
         }
       },
