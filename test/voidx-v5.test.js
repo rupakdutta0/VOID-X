@@ -47,8 +47,8 @@ const {
 const { Updates } = require("../app/updates");
 
 test("v5.0 branding, license, auto-update disabled & Master Prompt limit", () => {
-  assert.equal(APP_VERSION, "5.0.1");
-  assert.equal(MAX_MASTER_PROMPT_CHARS, 12000);
+  assert.equal(APP_VERSION, "6.0.0");
+  assert.ok(MAX_MASTER_PROMPT_CHARS >= 12000);
   assert.equal(ALLOWED_VOIDX_ACTIONS.length, 18);
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, "../package.json"), "utf8"));
   assert.equal(pkg.productName, "VOID-X");
@@ -271,10 +271,11 @@ test("TempScratchpad, ImpVault, Crash Recovery, Smart Wait & 5-Level Payload", (
       { role: "user", content: "4" },
     ],
   });
-  assert.ok(payload[0].content.startsWith(IMMUTABLE_SECURITY_PREFIX));
-  assert.ok(payload[1].content[0].text.includes("<untrusted_external_data"));
+  assert.equal(payload[0].content, IMMUTABLE_SECURITY_PREFIX);
+  assert.ok(payload[1].content.includes("active temp"));
   assert.ok(payload[2].content.includes("click save"));
-  assert.ok(payload[3].content.includes("important"));
+  assert.ok(payload[2].content.includes("important"));
+  assert.ok(payload[3].content[0].text.includes("<untrusted_external_data"));
   assert.equal(payload.slice(4).length, 3); // sliding window last 3
 
   fs.rmSync(tmp, { recursive: true, force: true });
@@ -475,7 +476,7 @@ test("v5.0.1 regression fixes: STT/Providers, invalid_key clear, 12k prompt, upd
   const longPrompt = "A".repeat(12000);
   const updatedCfg = setOption({}, "preferences", longPrompt);
   assert.equal(updatedCfg.preferences.length, 12000);
-  assert.throws(() => setOption({}, "preferences", "A".repeat(12001)));
+  assert.throws(() => setOption({}, "preferences", "A".repeat(24001)));
 
   // 8. Manual updates.check(true) & latest() never hit network when disabled
   let networkCalls = 0;

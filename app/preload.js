@@ -39,3 +39,45 @@ contextBridge.exposeInMainWorld("sky", {
       return ipc.invoke(name, ...args);
   },
 });
+
+const VOIDX_EVENTS = ["voidx:status", "voidx:approval"];
+const VOIDX_CALLS = [
+  "voidx:state",
+  "voidx:setTier",
+  "voidx:run",
+  "voidx:stop",
+  "voidx:providerSave",
+  "voidx:providerDelete",
+  "voidx:providerToggle",
+  "voidx:providerTest",
+  "voidx:providerFetchModels",
+  "voidx:sttTranscribe",
+  "voidx:promptSave",
+  "voidx:promptReset",
+  "voidx:sttHintSave",
+  "voidx:sttHintReset",
+  "voidx:impList",
+  "voidx:impRead",
+  "voidx:impSave",
+  "voidx:impDelete",
+  "voidx:tempList",
+  "voidx:tempResume",
+  "voidx:browserStatus",
+  "voidx:browserRestart",
+  "voidx:browserClose",
+  "voidx:browserOpen",
+  "voidx:workflowSave",
+  "voidx:workflowDelete",
+  "voidx:auditRecent",
+  "voidx:approvalReply",
+];
+
+contextBridge.exposeInMainWorld("voidx", {
+  on: (name, fn) => {
+    if (VOIDX_EVENTS.includes(name)) ipc.on(name, (_, ...args) => fn(...args));
+  },
+  invoke: (name, ...args) => {
+    if (VOIDX_CALLS.includes(name)) return ipc.invoke(name, ...args);
+    return Promise.reject(Error(`Disallowed VOID-X IPC channel: ${name}`));
+  },
+});

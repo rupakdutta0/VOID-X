@@ -4,6 +4,9 @@ const os = require("node:os");
 const path = require("node:path");
 const {
   TEMP_MODE_TRIGGERS,
+  IMMUTABLE_SECURITY_PREFIX,
+  FACTORY_DEFAULT_MASTER_PROMPT,
+  MAX_MASTER_PROMPT_CHARS,
   composeSystemPrompt,
 } = require("./prompts-defaults");
 const { wrapUntrustedData } = require("./gatekeeper");
@@ -154,6 +157,29 @@ class TempScratchpad {
     return this.filePath ? this.render() : "";
   }
 
+  // Always reads the live FULL temp file directly from disk for Step 2 auto-injection.
+  readFullFromDisk() {
+    if (!this.filePath) return "";
+    try {
+      if (fs.existsSync(this.filePath)) {
+        return fs.readFileSync(this.filePath, "utf8");
+      }
+    } catch {
+      // Fallback to in-memory render if disk read transiently fails.
+    }
+    return this.render();
+  }
+
+  listTempFiles() {
+    if (!fs.existsSync(this.baseDir)) return [];
+    return fs
+      .readdirSync(this.baseDir)
+      .filter((f) => f.endsWith(".md"))
+      .sort()
+      .reverse()
+      .map((name) => ({ name, path: path.join(this.baseDir, name) }));
+  }
+
   // Startup cleanup strictly on voidx-temp (> 30 days). NEVER touches voidx-imp.
   cleanupExpired(maxAgeDays = 30, nowMs = Date.now()) {
     if (!fs.existsSync(this.baseDir)) return 0;
@@ -174,6 +200,31 @@ class TempScratchpad {
   }
 
   // User-triggered crash recovery ONLY (never called automatically on startup).
+  // Matches exact filename or slug inside baseDir.
+  resolveCrashRecoveryByName(nameOrSlug) {
+    const query = String(nameOrSlug || "").trim();
+    if (!query) throw Error("Temp file name is required to resume after a crash.");
+    const candidates = this.listTempFiles();
+    const low = query.toLowerCase();
+    const exact = candidates.find(
+      (c) => c.name.toLowerCase() === low || c.name.toLowerCase() === `${low}.md`,
+    );
+    const partial =
+      exact || candidates.find((c) => c.name.toLowerCase().includes(low));
+    if (!partial) {
+      throw Error(`No temp file found matching '${query}' in ${this.baseDir}.`);
+    }
+    const recovered = TempScratchpad.loadCrashRecovery(partial.path);
+    this.filePath = partial.path;
+    this.slug = recovered.slug;
+    this.callCounter = 1;
+    this.doing = recovered.doing ? [recovered.doing] : [];
+    this.next = recovered.next ? [recovered.next] : [];
+    this.problemsFixes = recovered.problemsFixes ? [recovered.problemsFixes] : [];
+    return recovered;
+  }
+
+  // User-triggered crash recovery ONLY (never called automatically on startup).
   static loadCrashRecovery(filePath) {
     const content = fs.readFileSync(filePath, "utf8");
     const sections = content.split(/(?=^## \[PROJECT:\s*)/m).filter((s) => s.includes("[PROJECT:"));
@@ -189,6 +240,7 @@ class TempScratchpad {
       doing: section("Doing"),
       next: section("Next"),
       problemsFixes: section("Problems & Fixes"),
+      fullContent: content,
     };
   }
 }
@@ -302,64 +354,141 @@ class ImpVault {
   }
 }
 
-// Hard-coded 5-level priority request payload assembler:
-// (1) Immutable security prefix + Master Prompt
-// (2) Single current screenshot (RAM only, <=1280px) + controls summary
-// (3) Goal + temp summary
-// (4) Imp Vault notes if needed
-// (5) Last 2–3 steps, trimmed FIRST when token budget is tight
-function buildMessagesPayload({
-  userGoal,
+// Exact 6-Step Inbuilt API Call Sequence (PDF Section 6 — Temp File Kabhi Bhulega Nahi):
+// 1. Inbuilt Prompt Security (Top Prefix) — hardcoded non-editable Zero-Trust rules
+// 2. Inbuilt Temp File Auto-Injection — if active temp file (Desktop\voidx-temp\...md),
+//    auto-reads FULL file directly from disk and injects; NEVER skipped
+// 3. Master Prompt & Imp Notes — Default/Custom Master Prompt + relevant Desktop\voidx-imp\ notes
+// 4. Browsing Details (if previous call browsed) — extracted page/DOM data strictly inside
+//    <untrusted_external_data> tags
+// 5. Live Screenshot (SS) — single current RAM screenshot (max 1280px, zero disk write)
+//    + screen controls summary (wrapped in <untrusted_external_data>)
+// 6. Last Conversation Window — last 2-3 steps/messages ONLY (trimmed FIRST on token pressure;
+//    steps 1-5 are ALWAYS preserved!)
+function buildApiCallPayload({
+  userGoal = "",
   masterPrompt = "",
+  tempFilePath = null,
+  tempSummary = "",
+  impVault = null,
+  impNotes = null,
+  browsingDetails = "",
+  browsingSource = "playwright_dom",
   screenshotDataUrl = "",
   controlsSummary = "",
-  tempSummary = "",
-  impNotes = [],
   recentSteps = [],
   charBudget = 96000,
 } = {}) {
-  const messages = [
-    { role: "system", content: composeSystemPrompt(masterPrompt) },
-  ];
+  const messages = [];
+  const sequence = [];
 
-  const level2 = [];
-  let l2Text = "[PRIORITY 2 — CURRENT SCREENSHOT & CONTROLS]";
-  if (controlsSummary && controlsSummary.trim()) {
-    l2Text += "\n" + wrapUntrustedData(controlsSummary.trim(), "uia_controls");
-  }
-  level2.push({ type: "text", text: l2Text });
-  if (screenshotDataUrl) {
-    level2.push({ type: "image_url", image_url: { url: screenshotDataUrl } });
-  }
-  messages.push({ role: "user", content: level2 });
+  // 1. Inbuilt Prompt Security (Top Prefix) — immutable, non-editable, always index 0
+  messages.push({
+    role: "system",
+    content: IMMUTABLE_SECURITY_PREFIX,
+  });
+  sequence.push("1_security_prefix");
 
-  let goalBlock = `[PRIORITY 3 — USER GOAL]\n${String(userGoal || "").trim()}`;
-  if (tempSummary && tempSummary.trim()) {
-    goalBlock += `\n\n[ACTIVE SCRATCHPAD: voidx-temp]\n${tempSummary.trim()}`;
+  // 2. Inbuilt Temp File Auto-Injection — reads FULL active temp file from disk directly
+  let activeTempContent = "";
+  if (tempFilePath && typeof tempFilePath === "string") {
+    try {
+      if (fs.existsSync(tempFilePath)) {
+        activeTempContent = fs.readFileSync(tempFilePath, "utf8").trim();
+      }
+    } catch {
+      activeTempContent = "";
+    }
   }
-  messages.push({ role: "user", content: goalBlock });
-
-  if (Array.isArray(impNotes) && impNotes.length) {
-    const joined = impNotes
-      .map((n) => `--- ${n.name || "note.md"} ---\n${String(n.content || "").trim()}`)
-      .join("\n\n");
+  if (!activeTempContent && tempSummary && String(tempSummary).trim()) {
+    activeTempContent = String(tempSummary).trim();
+  }
+  if (activeTempContent) {
+    const label = tempFilePath ? path.basename(tempFilePath) : "active-temp.md";
     messages.push({
       role: "user",
-      content: `[PRIORITY 4 — RELEVANT IMP VAULT NOTES]\n${joined}`,
+      content: `[STEP 2 — ACTIVE TEMP FILE AUTO-INJECTION: ${label}]\n${activeTempContent}`,
     });
+    sequence.push("2_temp_file_auto_inject");
   }
 
+  // 3. Master Prompt & Imp Notes (+ User Goal)
+  const customMaster =
+    typeof masterPrompt === "string" ? masterPrompt.trim() : "";
+  const activeMaster = customMaster
+    ? customMaster.slice(0, MAX_MASTER_PROMPT_CHARS)
+    : FACTORY_DEFAULT_MASTER_PROMPT;
+  let resolvedImpNotes = Array.isArray(impNotes) ? impNotes : [];
+  if (!resolvedImpNotes.length && impVault && typeof impVault.findRelevant === "function" && userGoal) {
+    try {
+      resolvedImpNotes = impVault.findRelevant(userGoal, 2);
+    } catch {
+      resolvedImpNotes = [];
+    }
+  }
+  let step3Text = `[STEP 3 — MASTER PROMPT & IMP NOTES]\n${activeMaster}`;
+  if (resolvedImpNotes.length) {
+    const joined = resolvedImpNotes
+      .map((n) => `--- ${n.name || "note.md"} ---\n${String(n.content || "").trim()}`)
+      .join("\n\n");
+    step3Text += `\n\n[IMP VAULT NOTES]\n${joined}`;
+  }
+  if (String(userGoal || "").trim()) {
+    step3Text += `\n\n[USER GOAL]\n${String(userGoal).trim()}`;
+  }
+  messages.push({
+    role: "user",
+    content: step3Text,
+  });
+  sequence.push("3_master_prompt_and_imp_notes");
+
+  // 4. Browsing Details (if previous call browsed) — strictly wrapped in <untrusted_external_data>
+  if (browsingDetails && String(browsingDetails).trim()) {
+    const rawBrowse = String(browsingDetails).trim();
+    const wrapped = rawBrowse.includes("<untrusted_external_data")
+      ? rawBrowse
+      : wrapUntrustedData(rawBrowse, browsingSource || "playwright_dom");
+    messages.push({
+      role: "user",
+      content: `[STEP 4 — BROWSING DETAILS]\n${wrapped}`,
+    });
+    sequence.push("4_browsing_details");
+  }
+
+  // 5. Live Screenshot (SS — RAM only, max 1280px, zero disk write) + screen controls summary
+  if (screenshotDataUrl || (controlsSummary && String(controlsSummary).trim())) {
+    const step5 = [];
+    let s5Text = "[STEP 5 — LIVE SCREENSHOT & CONTROLS]";
+    if (controlsSummary && String(controlsSummary).trim()) {
+      s5Text += "\n" + wrapUntrustedData(String(controlsSummary).trim(), "uia_controls");
+    }
+    step5.push({ type: "text", text: s5Text });
+    if (screenshotDataUrl) {
+      step5.push({ type: "image_url", image_url: { url: screenshotDataUrl } });
+    }
+    messages.push({ role: "user", content: step5 });
+    sequence.push("5_live_screenshot_and_controls");
+  }
+
+  // 6. Last Conversation Window — last 2-3 steps/messages ONLY; trimmed FIRST on token pressure
+  let trimmedCount = 0;
   if (Array.isArray(recentSteps) && recentSteps.length) {
     const window = recentSteps.slice(-3);
     const usedChars = messages.reduce(
-      (sum, m) => sum + (typeof m.content === "string" ? m.content.length : JSON.stringify(m.content).length),
+      (sum, m) =>
+        sum +
+        (typeof m.content === "string"
+          ? m.content.length
+          : JSON.stringify(m.content).length),
       0,
     );
     while (
       window.length &&
-      usedChars + window.reduce((s, step) => s + JSON.stringify(step).length, 0) > charBudget
+      usedChars + window.reduce((s, step) => s + JSON.stringify(step).length, 0) >
+        charBudget
     ) {
-      window.shift(); // Trim oldest recent step FIRST
+      window.shift(); // Trim oldest recent step FIRST — Steps 1-5 are NEVER touched!
+      trimmedCount += 1;
     }
     for (const step of window) {
       messages.push({
@@ -367,9 +496,27 @@ function buildMessagesPayload({
         content: String(step.content || ""),
       });
     }
+    if (window.length) sequence.push("6_recent_conversation_window");
   }
 
+  // Attach non-enumerable metadata so JSON.stringify / API callers only see standard messages array
+  Object.defineProperty(messages, "meta", {
+    value: {
+      sequence,
+      trimmedRecentSteps: trimmedCount,
+      tempInjected: Boolean(activeTempContent),
+      browsingInjected: Boolean(browsingDetails && String(browsingDetails).trim()),
+      impNotesCount: resolvedImpNotes.length,
+    },
+    enumerable: false,
+  });
+
   return messages;
+}
+
+// Backwards-compatible alias pointing straight to the exact 6-step assembler.
+function buildMessagesPayload(options = {}) {
+  return buildApiCallPayload(options);
 }
 
 module.exports = {
@@ -380,5 +527,7 @@ module.exports = {
   shouldChangeApproach,
   TempScratchpad,
   ImpVault,
+  composeSystemPrompt,
+  buildApiCallPayload,
   buildMessagesPayload,
 };

@@ -692,7 +692,7 @@ const pages = {
     const area = h("textarea.area", {
       "aria-label": tr("Instructions"),
       placeholder: tr("For example: use metric units, and keep emails short."),
-      maxlength: 12000,
+      maxlength: 24000,
       dir: "auto",
     });
     area.value = prefs.preferences;

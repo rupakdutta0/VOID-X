@@ -39,19 +39,30 @@ let size = { width: 240, height: 42 },
   shrink;
 const measure = document.createElement("canvas").getContext("2d");
 function wantedWidth() {
-  if (!$("sheet").hidden || !$("settings").hidden) return 352;
+  const vxPanel = $("voidx-panel");
+  const vxModal = $("voidx-modal");
+  const vxPop = $("voidx-browser-pop");
+  const vxAppr = $("voidx-approval");
+  if (
+    (vxPanel && !vxPanel.hidden) ||
+    (vxModal && !vxModal.hidden) ||
+    (vxPop && !vxPop.hidden) ||
+    (vxAppr && !vxAppr.hidden)
+  )
+    return 500;
+  if (!$("sheet").hidden || !$("settings").hidden) return 460;
   // Pointing at the bar shows Settings in the field's room. Growing from the
   // center would move the microphone out from under the pointer.
-  if (mode === "idle" && (!hint || input.value)) return input.value ? 320 : 240;
-  if (mode === "listening" && !said) return 190;
+  if (mode === "idle" && (!hint || input.value)) return input.value ? 480 : 460;
+  if (mode === "listening" && !said) return 460;
   const style = getComputedStyle(input);
   measure.font = style.font || style.fontSize + " sans-serif";
-  const extra = { listening: 180, paused: 88 + $("carry").offsetWidth };
+  const extra = { listening: 220, paused: 140 + $("carry").offsetWidth };
   return Math.min(
-    400,
+    500,
     Math.max(
-      220,
-      Math.ceil(measure.measureText(said || hint).width) + (extra[mode] || 118),
+      460,
+      Math.ceil(measure.measureText(said || hint).width) + (extra[mode] || 180),
     ),
   );
 }
@@ -108,7 +119,7 @@ function refresh() {
       : tr("Learning · {count}/8", { count: lesson.count })
     : hasReply
       ? tr("Ask a follow-up…")
-      : hint || (prefs?.oneWindow ? tr("One window only") : tr("Ask Opensky…"));
+      : hint || (prefs?.oneWindow ? tr("One window only") : tr("Ask VOID-X…"));
   closeReply.hidden = !!lesson || !hasReply || !idle || running;
   closeReply.title = tr("Close");
   closeReply.setAttribute("aria-label", closeReply.title);

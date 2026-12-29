@@ -783,34 +783,293 @@ const permissionState = () =>
     driver.gnome,
   );
 const login = new Login({ app });
-// VOID-X v5.0 (OpenSky v0.9.19 / 84ee4f2 fork) subsystem integrations
+// VOID-X v6.0.0 (OpenSky v0.9.19 / 84ee4f2 fork) — Live Subsystem Wiring
 const voidxPrompts = require("./prompts-defaults");
 const { AuditLogger } = require("./audit");
 const { isSensitiveWindow, evaluateAction } = require("./gatekeeper");
 const { PowerShellRunner } = require("./powershell");
 const { TempScratchpad, ImpVault } = require("./memory");
 const { PlaywrightBrowserEngine } = require("./browser-engine");
-const { SmartRouter } = require("./router");
+const { SmartRouter, PROVIDER_PRESETS } = require("./router");
 const { STTPool } = require("./stt-pool");
+const { SecretVault } = require("./secret-vault");
+const { VoidXConfigStore } = require("./voidx-config");
+const { VoidXAgent } = require("./voidx-agent");
+
 const voidxUserData =
   typeof app.getPath === "function"
     ? app.getPath("userData")
     : require("node:path").join(require("node:os").tmpdir(), "voidx");
+const voidxSecretVault = new SecretVault({
+  filePath: path.join(voidxUserData, "voidx-secrets.json"),
+  safeStorage,
+});
+const voidxConfig = new VoidXConfigStore({
+  filePath: path.join(voidxUserData, "voidx-config.json"),
+  secretVault: voidxSecretVault,
+});
 const voidxAudit = new AuditLogger({
   filePath: path.join(voidxUserData, "logs", "voidx-audit.jsonl"),
+  getSecrets: () => voidxSecretVault.allValuesForMasking(),
 });
 const voidxTemp = new TempScratchpad();
-const voidxImp = new ImpVault();
+const voidxImp = new ImpVault(undefined, {
+  storeSecret: (name, val) => voidxSecretVault.put(name, val),
+});
 const voidxBrowser = new PlaywrightBrowserEngine();
-const voidxPowerShell = new PowerShellRunner({ audit: voidxAudit });
-const voidxRouter = new SmartRouter();
-const voidxSTT = new STTPool({ getHint: () => voidxPrompts.FACTORY_DEFAULT_STT_HINT });
-void isSensitiveWindow;
-void evaluateAction;
-void voidxRouter;
-void voidxSTT;
-void voidxImp;
-void voidxBrowser;
+
+const voidxPendingApprovals = new Map();
+function voidxSend(channel, payload) {
+  try {
+    if (bar && !bar.isDestroyed() && bar.webContents) {
+      bar.webContents.send(channel, payload);
+    }
+  } catch {}
+}
+function voidxRequestApproval(reason) {
+  return new Promise((resolve) => {
+    const id = `appr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const timer = setTimeout(() => {
+      voidxPendingApprovals.delete(id);
+      resolve(false);
+    }, 60000);
+    voidxPendingApprovals.set(id, (approved) => {
+      clearTimeout(timer);
+      voidxPendingApprovals.delete(id);
+      resolve(approved === true);
+    });
+    voidxSend("voidx:approval", { id, reason: String(reason || "Approval required.") });
+  });
+}
+
+const voidxPowerShell = new PowerShellRunner({
+  approve: voidxRequestApproval,
+  audit: voidxAudit,
+  getSecrets: () => voidxSecretVault.allValuesForMasking(),
+});
+const voidxRouter = new SmartRouter({
+  getProviders: () => voidxConfig.data.vlProviders,
+  getSecret: (ref) => voidxSecretVault.get(ref),
+  onStatus: (st) => {
+    voidxSend("voidx:status", {
+      tier: st.tier,
+      provider: st.provider || "",
+      model: st.model || "",
+      tokenLimit: st.detectedMaxOutput || 0,
+      backoffSec: st.backoffSec || 0,
+      orbState: st.state === "calling" || st.state === "backoff" ? "thinking" : undefined,
+      message: st.state === "backoff" ? `Rate-limited, retrying in ${st.backoffSec}s` : st.model || "",
+    });
+  },
+  onInvalidCleared: () => {
+    try {
+      voidxConfig.save();
+    } catch {}
+  },
+});
+const voidxSTT = new STTPool({
+  getProviders: () => voidxConfig.data.sttProviders,
+  getSecret: (ref) => voidxSecretVault.get(ref),
+  getHint: () => voidxConfig.getActiveSttHint(),
+  onInvalidCleared: () => {
+    try {
+      voidxConfig.save();
+    } catch {}
+  },
+});
+
+let voidxWinTitleReader;
+function voidxActiveWindowLabel() {
+  const parts = [];
+  try {
+    const appInfo = typeof guard?.front === "function" ? guard.front() : null;
+    if (appInfo?.name) parts.push(appInfo.name);
+    if (appInfo?.id) parts.push(appInfo.id);
+  } catch {}
+  if (process.platform === "win32") {
+    try {
+      if (!voidxWinTitleReader) {
+        const ffi = require("koffi");
+        const user = ffi.load("user32.dll");
+        const getFg = user.func("void *GetForegroundWindow()");
+        const getText = user.func("int GetWindowTextW(void *, void *, int)");
+        voidxWinTitleReader = () => {
+          const hwnd = getFg();
+          if (!hwnd) return "";
+          const buf = Buffer.alloc(1024);
+          const len = getText(hwnd, buf, 512);
+          return len > 0 ? buf.toString("utf16le", 0, len * 2).trim() : "";
+        };
+      }
+      const title = voidxWinTitleReader();
+      if (title) parts.push(title);
+    } catch {}
+  }
+  return parts.join(" ").trim();
+}
+
+const voidxAgent = new VoidXAgent({
+  configStore: voidxConfig,
+  router: voidxRouter,
+  temp: voidxTemp,
+  imp: voidxImp,
+  browser: voidxBrowser,
+  powershell: voidxPowerShell,
+  audit: voidxAudit,
+  captureScreen: async () => {
+    try {
+      const display = typeof shared === "function" ? shared() : screen.getPrimaryDisplay();
+      const sources = await desktopCapturer.getSources({
+        types: ["screen"],
+        thumbnailSize: { width: 1280, height: 720 },
+      });
+      const src = sources.find((s) => s.display_id === String(display?.id)) || sources[0];
+      const dataUrl = src?.thumbnail ? src.thumbnail.toDataURL() : "";
+      const activeTitle = voidxActiveWindowLabel() || src?.name || "";
+      return { dataUrl, controlsSummary: "", windowTitle: String(activeTitle || "") };
+    } catch {
+      return { dataUrl: "", controlsSummary: "", windowTitle: "" };
+    }
+  },
+  desktopAct: async (action) => {
+    const mapped = {
+      action: action.action === "uia_click" ? "click" : action.action,
+      ...action,
+    };
+    await act([mapped], action.localFastPath === true);
+    return { ok: true, status: "ok", message: `Executed ${action.action}` };
+  },
+  showOverlayLabel: (action) => {
+    try {
+      voidxSend("mark", {
+        kind: "label",
+        x: Number(action.x || 500),
+        y: Number(action.y || 500),
+        text: String(action.text || action.label || ""),
+      });
+    } catch {}
+  },
+  askUser: async (message) => {
+    voidxSend("voidx:status", { orbState: "speaking", message: String(message || "") });
+    return { ok: true, reply: message };
+  },
+  approve: voidxRequestApproval,
+  onStatus: (st) => voidxSend("voidx:status", st),
+});
+
+function voidxFullState() {
+  return {
+    version: voidxPrompts.APP_VERSION,
+    selectedTier: voidxConfig.data.selectedTier,
+    vlProviders: voidxConfig.data.vlProviders,
+    sttProviders: voidxConfig.data.sttProviders,
+    masterPrompt: voidxConfig.data.masterPrompt,
+    factoryMasterPrompt: voidxPrompts.FACTORY_DEFAULT_MASTER_PROMPT,
+    immutableSecurityPrefix: voidxPrompts.IMMUTABLE_SECURITY_PREFIX,
+    maxMasterPromptChars: voidxPrompts.MAX_MASTER_PROMPT_CHARS,
+    sttHint: voidxConfig.data.sttHint,
+    factorySttHint: voidxPrompts.FACTORY_DEFAULT_STT_HINT,
+    savedWorkflows: voidxConfig.data.savedWorkflows,
+    presets: PROVIDER_PRESETS,
+    browser: voidxBrowser.getStatus(),
+    security: {
+      zeroTrustLayers: 3,
+      bankingAutoPause: true,
+      autoUpdateDisabled: true,
+      dpapiReady: voidxSecretVault.isEncryptedStoreReady(),
+    },
+    tempFiles: voidxTemp.listTempFiles().map((f) => ({ name: f.name })),
+    impNotes: voidxImp.listNotes().map((n) => ({ name: n.name })),
+    shortcuts: { wake: labels(shortcut).join("+") || "Ctrl+Space", kill: "Ctrl+Alt+X / Esc" },
+    status: voidxAgent.lastStatus,
+  };
+}
+
+function registerVoidXIpc() {
+  ipcMain.handle("voidx:state", () => voidxFullState());
+  ipcMain.handle("voidx:setTier", (_, tier) => voidxConfig.setSelectedTier(tier));
+  ipcMain.handle("voidx:run", (_, command, opts = {}) =>
+    voidxAgent.run(command, { reviewMode: reviewMode(), ...(opts || {}) }),
+  );
+  ipcMain.handle("voidx:stop", () => {
+    voidxAgent.stop("Emergency Stop");
+    return { ok: true };
+  });
+  ipcMain.handle("voidx:providerSave", (_, { pool, provider, apiKey } = {}) =>
+    voidxConfig.upsertProvider(pool === "stt" ? "stt" : "vl", provider, apiKey),
+  );
+  ipcMain.handle("voidx:providerDelete", (_, { pool, id } = {}) =>
+    voidxConfig.removeProvider(pool === "stt" ? "stt" : "vl", id),
+  );
+  ipcMain.handle("voidx:providerToggle", (_, { pool, id, enabled } = {}) =>
+    voidxConfig.toggleProvider(pool === "stt" ? "stt" : "vl", id, enabled),
+  );
+  ipcMain.handle("voidx:providerTest", async (_, { pool, provider, apiKey } = {}) => {
+    if (pool === "stt") return voidxSTT.testEndpoint(provider, apiKey || null);
+    const res = await voidxRouter.testConnection(provider, apiKey || null);
+    const existing = voidxConfig.data.vlProviders.find((p) => p.id === provider?.id);
+    if (existing && res.ok) {
+      existing.last_latency_ms = res.latencyMs;
+      existing.status = "ok";
+      existing.detected_max_output_tokens = res.detectedMaxOutputTokens || existing.detected_max_output_tokens;
+      voidxConfig.save();
+    }
+    return res;
+  });
+  ipcMain.handle("voidx:providerFetchModels", (_, { provider, apiKey } = {}) =>
+    voidxRouter.fetchModels(provider, apiKey || null),
+  );
+  ipcMain.handle("voidx:sttTranscribe", (_, wavBytes) =>
+    voidxSTT.transcribe(Buffer.from(wavBytes || [])),
+  );
+  ipcMain.handle("voidx:promptSave", (_, text) => voidxConfig.setMasterPrompt(text));
+  ipcMain.handle("voidx:promptReset", () => voidxConfig.resetMasterPrompt());
+  ipcMain.handle("voidx:sttHintSave", (_, text) => voidxConfig.setSttHint(text));
+  ipcMain.handle("voidx:sttHintReset", () => voidxConfig.resetSttHint());
+  ipcMain.handle("voidx:impList", () => voidxImp.listNotes());
+  ipcMain.handle("voidx:impRead", (_, name) => voidxImp.readNote(name));
+  ipcMain.handle("voidx:impSave", (_, { name, content } = {}) => {
+    const cleanName = String(name || "").trim();
+    if (!cleanName) throw Error("Note name is required.");
+    const existing = voidxImp.listNotes().find((n) => n.name === cleanName);
+    if (existing) return voidxImp.updateNote(cleanName, content);
+    return voidxImp.saveNote(cleanName.replace(/\.md$/i, ""), content);
+  });
+  ipcMain.handle("voidx:impDelete", (_, name) => voidxImp.deleteNote(name));
+  ipcMain.handle("voidx:tempList", () => voidxTemp.listTempFiles());
+  ipcMain.handle("voidx:tempResume", (_, name) => voidxTemp.resolveCrashRecoveryByName(name));
+  ipcMain.handle("voidx:browserStatus", () => voidxBrowser.getStatus());
+  ipcMain.handle("voidx:browserRestart", async () => {
+    await voidxBrowser.fullRestart();
+    return voidxBrowser.getStatus();
+  });
+  ipcMain.handle("voidx:browserClose", async () => {
+    await voidxBrowser.shutdown();
+    return voidxBrowser.getStatus();
+  });
+  ipcMain.handle("voidx:browserOpen", (_, url) => voidxBrowser.browser_open(url));
+  ipcMain.handle("voidx:workflowSave", (_, wf) => voidxConfig.saveWorkflow(wf));
+  ipcMain.handle("voidx:workflowDelete", (_, id) => voidxConfig.deleteWorkflow(id));
+  ipcMain.handle("voidx:auditRecent", (_, limit = 20) => {
+    try {
+      if (!fs.existsSync(voidxAudit.filePath)) return [];
+      return fs
+        .readFileSync(voidxAudit.filePath, "utf8")
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .slice(-Math.max(1, Math.min(200, Number(limit) || 20)));
+    } catch {
+      return [];
+    }
+  });
+  ipcMain.handle("voidx:approvalReply", (_, { id, approved } = {}) => {
+    const cb = voidxPendingApprovals.get(id);
+    if (cb) cb(approved === true);
+    return { ok: true };
+  });
+}
+registerVoidXIpc();
 
 const updates = new Updates({
   tr,
@@ -2532,6 +2791,50 @@ function countInput() {
 }
 async function act(steps, localOnly = false, checkCapture) {
   validate(steps);
+  // VOID-X v6.0.0: Layer 3 Zero-Trust Gatekeeper check before any desktop step executes.
+  for (const s of steps) {
+    if (!s || typeof s !== "object") continue;
+    const mappedAction =
+      s.action === "press"
+        ? "hotkey"
+        : s.action === "label"
+          ? "overlay_label"
+          : s.action;
+    if (
+      [
+        "uia_click",
+        "overlay_label",
+        "run_workflow",
+        "click",
+        "double_click",
+        "right_click",
+        "drag",
+        "scroll",
+        "type",
+        "hotkey",
+        "powershell",
+        "browser_open",
+        "browser_read",
+        "browser_act",
+      ].includes(mappedAction)
+    ) {
+      const decision = evaluateAction(
+        { ...s, action: mappedAction },
+        { origin: s.from_untrusted ? "untrusted" : "user", reviewMode: reviewMode() },
+      );
+      if (decision.status === "BLOCK") {
+        voidxAudit.log("OPENSKY_ACTION_BLOCKED", { action: mappedAction, reason: decision.reason });
+        throw Error(decision.reason);
+      }
+      if (decision.status === "REQUIRE_APPROVAL") {
+        const ok = await voidxRequestApproval(decision.reason);
+        if (!ok) {
+          voidxAudit.log("OPENSKY_ACTION_DENIED", { action: mappedAction, reason: decision.reason });
+          throw Error("Paused · User denied sensitive action approval.");
+        }
+      }
+    }
+  }
   if (!steps.every((s) => ["label", "line", "box", "wait"].includes(s.action)))
     acted = true;
   const current = lesson;
@@ -3413,8 +3716,18 @@ function connect() {
       return inPlace(() => runWorkflow(text, true));
     },
     controlRefs: namesShared(),
-    observe: (frame, share = true) =>
-      guard.observe(frame, share && namesShared()),
+    observe: async (frame, share = true) => {
+      const title = voidxActiveWindowLabel();
+      if (isSensitiveWindow(title)) {
+        voidxAudit.log("SENSITIVE_WINDOW_PAUSED", { window: title });
+        voidxSend("voidx:status", {
+          orbState: "idle",
+          message: "Paused: banking/password window detected.",
+        });
+        throw Error("Paused · Sensitive banking or password-manager window detected.");
+      }
+      return guard.observe(frame, share && namesShared());
+    },
     bind: (frame) =>
       bindScreen(frame, {
         display: left.pictures.includes(frame) ? left.display : shared(),
@@ -4502,13 +4815,14 @@ else
       displayChanged(event, display);
     });
     if (manyScreens || waylandOnly) screen.on("display-added", displayChanged);
-    // VOID-X v5.0: 30-day startup cleanup strictly on Desktop\voidx-temp (NEVER touches voidx-imp!)
+    // VOID-X v6.0.0: 30-day startup cleanup strictly on Desktop\voidx-temp (NEVER touches voidx-imp!)
     try {
       voidxTemp.cleanupExpired(30);
     } catch {}
-    // VOID-X v5.0: Global Emergency Kill-Switch (Ctrl+Alt+X)
+    // VOID-X v6.0.0: Global Emergency Kill-Switch (Ctrl+Alt+X)
     try {
       globalShortcut.register("Control+Alt+X", () => {
+        voidxAgent.stop("Emergency Stop (Ctrl+Alt+X)");
         voidxPowerShell.killAll();
         voidxBrowser.shutdown().catch(() => {});
         stop(tr("Emergency Stop (Ctrl+Alt+X)"));
@@ -4530,6 +4844,7 @@ else
     });
   });
 app.on("will-quit", () => {
+  voidxAgent.stop("Shutting down");
   voidxPowerShell.killAll();
   voidxBrowser.shutdown().catch(() => {});
   cleanup();

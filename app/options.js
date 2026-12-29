@@ -17,7 +17,7 @@ const options = {
   pointerMode: (value) => value === pointerMode(value),
   language: (value) =>
     typeof value === "string" && languageCode(value) === value,
-  preferences: (value) => typeof value === "string" && value.length <= 12000,
+  preferences: (value) => typeof value === "string" && value.length <= 24000,
   show: (value) => ["bar", "dock", "both"].includes(value),
   setupStep: (value) =>
     typeof value === "string" && /^[a-z]{1,20}$/.test(value),

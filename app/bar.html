@@ -6,21 +6,50 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; media-src 'self' blob:; style-src 'self' 'unsafe-inline'"
     />
-    <title>VOID-X</title>
+    <title>VOID-X v6.0.0</title>
     <link rel="stylesheet" href="tokens.css" />
     <link rel="stylesheet" href="ui.css" />
     <link rel="stylesheet" href="bar.css" />
+    <link rel="stylesheet" href="voidx-ui.css" />
   </head>
   <body>
-    <main id="bar" class="surface">
+    <main id="bar" class="surface voidx-bar">
       <form id="command">
-        <img src="../assets/icon.svg" alt="" title="Drag to move VOID-X" />
+        <div
+          id="voidx-orb"
+          class="voidx-orb"
+          data-state="idle"
+          title="VOID-X AI Orb (Drag to move)"
+          aria-label="VOID-X Orb"
+        >
+          <span class="orb-ring"></span>
+          <span class="orb-core"></span>
+        </div>
+        <img src="../assets/icon.svg" alt="" title="Drag to move VOID-X" hidden />
         <canvas id="wave" hidden></canvas>
         <i id="rec" hidden></i>
+        <button
+          id="voidx-tier-pill"
+          type="button"
+          class="voidx-pill"
+          title="Click to cycle 5-Tier Smart Router (Auto / Fast / Normal / Moderate / Ultra / Max)"
+          aria-label="Model Tier"
+        >
+          Auto
+        </button>
+        <button
+          id="voidx-browser-btn"
+          type="button"
+          class="voidx-icon-btn"
+          title="Private Playwright Chromium Browser Status"
+          aria-label="Private Browser"
+        >
+          🌐
+        </button>
         <input
           id="prompt"
           dir="auto"
-          placeholder="Ask VOID-X…"
+          placeholder="Ask VOID-X… (EN / HI / BN / Hinglish)"
           autocomplete="off"
           spellcheck="false"
           aria-label="Ask VOID-X"
@@ -31,11 +60,21 @@
           Carry on
         </button>
         <button
+          id="voidx-settings-btn"
+          type="button"
+          class="rnd voidx-gear-btn"
+          title="VOID-X 5-Tab Settings"
+          aria-label="VOID-X Settings"
+        >
+          ⚙
+        </button>
+        <button
           id="gear"
           type="button"
           class="rnd"
-          title="Settings"
-          aria-label="Settings"
+          title="OpenSky Base Settings"
+          aria-label="Base Settings"
+          hidden
         ></button>
         <button
           id="close-reply"
@@ -48,18 +87,28 @@
         <button
           id="go"
           class="rnd mic"
-          title="Start listening"
+          title="Start listening (Ctrl+Space)"
           aria-label="Start listening"
         ></button>
         <button
           id="stop"
           type="button"
           class="rnd stop"
-          title="Stop"
+          title="Emergency Stop (Ctrl+Alt+X / Esc)"
           aria-label="Stop"
-          hidden
         ></button>
       </form>
+      <div id="voidx-status-bar" class="voidx-status-bar" aria-live="polite">
+        <span id="vx-st-tier" class="vx-chip">Tier: Auto</span>
+        <span id="vx-st-model" class="vx-chip vx-model">Model: Ready</span>
+        <span id="vx-st-tokens" class="vx-chip">Cap: —</span>
+        <span id="vx-st-step" class="vx-chip">Temp: off</span>
+        <span id="vx-st-backoff" class="vx-chip vx-warn" hidden></span>
+      </div>
+      <section id="voidx-panel" class="voidx-panel" hidden></section>
+      <section id="voidx-modal" class="voidx-modal" hidden></section>
+      <section id="voidx-browser-pop" class="voidx-browser-pop" hidden></section>
+      <section id="voidx-approval" class="voidx-approval" hidden></section>
       <section id="sheet" hidden></section>
       <section id="settings" hidden></section>
     </main>
@@ -71,5 +120,6 @@
     <script src="screen-sample.js"></script>
     <script src="bar.js"></script>
     <script src="settings.js"></script>
+    <script src="voidx-ui.js"></script>
   </body>
 </html>
