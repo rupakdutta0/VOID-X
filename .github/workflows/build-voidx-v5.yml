@@ -1,0 +1,164 @@
+name: Build VOID-X v5.0 (OpenSky Fork) Windows ZIP
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ v5-opensky-fork ]
+
+permissions:
+  contents: write
+
+jobs:
+  build-voidx-v5:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout v5-opensky-fork
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install dependencies (npm ci + playwright)
+        shell: pwsh
+        run: |
+          npm ci --ignore-scripts
+          npm install --no-save playwright
+
+      - name: Build C# Windows UIA helper (NO bundled Whisper/llama weights)
+        shell: pwsh
+        run: node scripts/windows-helper.js
+
+      - name: Install Playwright Chromium & drop duplicate headless_shell
+        shell: pwsh
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}\build\ms-playwright
+        run: |
+          npx playwright install chromium
+          Get-ChildItem "build\ms-playwright" -Directory -Filter "chromium_headless_shell*" -ErrorAction SilentlyContinue | ForEach-Object {
+            Write-Host "Removing duplicate binary folder: $($_.Name)"
+            Remove-Item -Recurse -Force $_.FullName
+          }
+
+      - name: Run VOID-X v5.0 tests
+        shell: pwsh
+        run: node --test test/voidx-v5.test.js
+
+      - name: Package VOID-X.exe unpacked folder (electron-builder --dir)
+        shell: pwsh
+        run: |
+          npx electron-builder --dir --win --x64 --publish never
+          if (Test-Path "dist\win-unpacked\ms-playwright") { Remove-Item -Recurse -Force "dist\win-unpacked\ms-playwright" }
+          Copy-Item "build\ms-playwright" "dist\win-unpacked\ms-playwright" -Recurse -Force
+          if (Test-Path "dist\VOID-X") { Remove-Item -Recurse -Force "dist\VOID-X" }
+          Rename-Item "dist\win-unpacked" "VOID-X"
+
+      - name: Verify unpacked VOID-X folder and measure exact sizes
+        id: sizes
+        shell: pwsh
+        run: |
+          $exe = Get-Item "dist\VOID-X\VOID-X.exe"
+          $pw = Get-ChildItem "dist\VOID-X\ms-playwright" -Recurse -File | Measure-Object -Property Length -Sum
+          $total = Get-ChildItem "dist\VOID-X" -Recurse -File | Measure-Object -Property Length -Sum
+          $ctrl = Test-Path "dist\VOID-X\resources\controls\opensky-controls.exe"
+          $lic = Test-Path "dist\VOID-X\resources\LICENSE"
+          $notices = Test-Path "dist\VOID-X\resources\THIRD_PARTY_NOTICES.md"
+
+          $totalMB = [math]::Round($total.Sum / 1MB, 2)
+          $totalGB = [math]::Round($total.Sum / 1GB, 2)
+          Write-Host ("VOID-X.exe size: {0:N2} MB" -f ($exe.Length / 1MB))
+          Write-Host ("ms-playwright\ size: {0:N2} MB" -f ($pw.Sum / 1MB))
+          Write-Host ("C# UIA helper present: $ctrl | LICENSE: $lic | THIRD_PARTY_NOTICES: $notices")
+          Write-Host ("Total UNZIPPED VOID-X\ size: {0:N2} MB ({1:N2} GB, {2} bytes)" -f $totalMB, $totalGB, $total.Sum)
+
+          if (-not $ctrl) { throw "Missing opensky-controls.exe" }
+          "unzipped_mb=$totalMB" >> $env:GITHUB_OUTPUT
+          "unzipped_gb=$totalGB" >> $env:GITHUB_OUTPUT
+          "unzipped_bytes=$($total.Sum)" >> $env:GITHUB_OUTPUT
+
+      - name: Create VOID-X-v5.0.0-win-x64.zip
+        id: zip
+        shell: pwsh
+        run: |
+          $zipName = "VOID-X-v5.0.0-win-x64.zip"
+          Set-Location dist
+          7z a -tzip -mx=7 "..\$zipName" VOID-X
+          Set-Location ..
+          $zip = Get-Item $zipName
+          $zipMB = [math]::Round($zip.Length / 1MB, 2)
+          Write-Host ("ZIP size ($zipName): {0:N2} MB ({1} bytes)" -f $zipMB, $zip.Length)
+          "zip_mb=$zipMB" >> $env:GITHUB_OUTPUT
+          "zip_bytes=$($zip.Length)" >> $env:GITHUB_OUTPUT
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VOID-X-v5.0.0-win-x64
+          path: VOID-X-v5.0.0-win-x64.zip
+          retention-days: 30
+
+      - name: Publish GitHub Release v5.0.0 (keep all old releases!)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v5.0.0"
+          $zipName = "VOID-X-v5.0.0-win-x64.zip"
+          $zipMB = "${{ steps.zip.outputs.zip_mb }}"
+          $unzipMB = "${{ steps.sizes.outputs.unzipped_mb }}"
+          $unzipGB = "${{ steps.sizes.outputs.unzipped_gb }}"
+          $notes = @"
+          > **Attribution / Not Built From Scratch:** VOID-X ``v5.0.0`` is a **direct Electron + JavaScript + C# fork** of [``saadkamal/opensky``](https://github.com/saadkamal/opensky) **v0.9.19** (commit ``84ee4f2``, 28 Dec 2026, MIT License). Copyright (c) Saad Kamal and Opensky contributors; VOID-X modifications under MIT. See ``THIRD_PARTY_NOTICES.md``.
+
+          ## Easy 1-Click Windows ZIP Download (``v5.0.0`` — OpenSky Fork)
+
+          **Click ``$zipName`` under ``Assets`` below to download directly!**
+
+          | Metric | Exact Size |
+          | --- | --- |
+          | **Download ZIP (``$zipName``)** | **$zipMB MB** |
+          | **Unzipped Folder (``VOID-X\``)** | **$unzipMB MB ($unzipGB GB)** |
+
+          ### What's Inside ``v5.0.0``
+          - Base: **Electron + JavaScript (Node 24) + C# Windows UIA helper (``opensky-controls.exe``)** from OpenSky ``84ee4f2``
+          - Official OpenSky auto-update **disabled** (``app/updates.js`` + ``build.publish`` removed)
+          - **Hard-coded 3-Layer Zero-Trust Security** (``app/prompts-defaults.js``, ``app/gatekeeper.js``, ``app/audit.js``) — ``reviewMode: "never"`` cannot bypass mandatory approvals
+          - **Gatekept PowerShell runner** (``app/powershell.js``) with process-tree kill on ``Ctrl+Alt+X`` / Stop
+          - **5-Tier Smart Router** (``app/router.js``) + ``<0.1s`` failover + ``401/403`` skip + ``1s-64s`` backoff + ``max_tokens`` retry
+          - **API STT Failover Pool** (``app/stt-pool.js``) — RAM-only WAV, **no bundled Whisper/llama weights**
+          - **Temp Scratchpad + Imp Vault + Crash Recovery** (``app/memory.js``)
+          - **Playwright Chromium Engine** (``app/browser-engine.js``) with ``launchServer()`` PID tracking, post-task wipe & **immutable 5-tab full browser restart**
+          - Master Prompt limit raised ``3000`` -> **``12000`` chars**
+
+          ### All Previous Versions Kept Intact
+          - ``v4.0.1`` (Python/PySide6 — Providers & Voice STT fix)
+          - ``v4.0.0`` (Python/PySide6 — OpenSky-Hybrid)
+          - ``v3.3.1`` (Python/PySide6)
+
+          ### Quick Start (Windows 10/11 x64)
+          1. Download **``$zipName``** below
+          2. Right-click -> **Extract All**
+          3. Open the extracted **``VOID-X\``** folder and run **``VOID-X.exe``** *(unsigned EXE may show a Windows SmartScreen prompt -> More info -> Run anyway)*
+
+          ### Private Access
+          - This repository and release are **PRIVATE** — only ``rupakdutta0`` can view or download.
+          "@
+          $notes = ($notes -split "`n" | ForEach-Object { $_.TrimStart() }) -join "`n"
+          $exists = $false
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) { $exists = $true }
+          if (-not $exists) {
+            gh release create $tag $zipName `
+              --target v5-opensky-fork `
+              --title "VOID-X v5.0.0 (OpenSky v0.9.19 Fork — NOT From Scratch)" `
+              --notes $notes `
+              --latest
+          } else {
+            gh release edit $tag `
+              --title "VOID-X v5.0.0 (OpenSky v0.9.19 Fork — NOT From Scratch)" `
+              --notes $notes `
+              --latest
+            gh release upload $tag $zipName --clobber
+          }

@@ -1,0 +1,224 @@
+// VOID-X v5.0 — Independent Playwright Chromium Engine (app/browser-engine.js)
+// - Uses playwright's own Chromium via chromium.launchServer() so the exact PID is tracked.
+// - Never opens or reads the user's personal browser profile.
+// - Closes context and wipes cookies, cache, history, sessions, downloads & temp files after every task.
+// - Immutable 5-tab/task full browser restart (NOT editable in Settings).
+// - Returns page text strictly inside <untrusted_external_data> tags.
+
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { wrapUntrustedData } = require("./gatekeeper");
+const { killProcessTree } = require("./powershell");
+
+// Built-in, non-editable safeguard.
+const RELAUNCH_EVERY_N_TASKS = 5;
+
+function validateBrowserUrl(rawUrl) {
+  const text = String(rawUrl || "").trim();
+  if (!text || text.length > 4096) throw Error("Invalid URL length.");
+  if (/[\s\\\x00-\x1f]/.test(text)) throw Error("URL contains disallowed characters.");
+  const lower = text.toLowerCase();
+  if (/^(?:javascript|data|file|vbscript|about|chrome|edge):/.test(lower)) {
+    throw Error("Disallowed URL scheme. Only http/https allowed.");
+  }
+  const normalized = text.includes("://") ? text : "https://" + text;
+  const parsed = new URL(normalized);
+  if (!["http:", "https:"].includes(parsed.protocol)) {
+    throw Error("Only http and https URLs are allowed.");
+  }
+  if (!parsed.hostname || parsed.username || parsed.password) {
+    throw Error("URL must not embed credentials.");
+  }
+  return parsed.toString();
+}
+
+function defaultLoadPlaywright() {
+  const bundled = path.join(process.resourcesPath || "", "ms-playwright");
+  if (fs.existsSync(bundled) && !process.env.PLAYWRIGHT_BROWSERS_PATH) {
+    process.env.PLAYWRIGHT_BROWSERS_PATH = bundled;
+  }
+  return require("playwright");
+}
+
+class PlaywrightBrowserEngine {
+  constructor({
+    headless = true,
+    loadPlaywright = defaultLoadPlaywright,
+    killTree = killProcessTree,
+  } = {}) {
+    this.headless = headless;
+    this.loadPlaywright = loadPlaywright;
+    this.killTree = killTree;
+    this.server = null;
+    this.serverPid = null;
+    this.browser = null;
+    this.context = null;
+    this.page = null;
+    this.currentUrl = "";
+    this.tempDirs = [];
+    this.tasksSinceRestart = 0;
+    this.totalTasks = 0;
+    this.totalRestarts = 0;
+    this.visible = !headless;
+  }
+
+  getStatus() {
+    return {
+      running: Boolean(this.browser),
+      visible: this.visible,
+      currentUrl: this.currentUrl,
+      tasksSinceRestart: this.tasksSinceRestart,
+      restartLimit: RELAUNCH_EVERY_N_TASKS,
+      totalTasks: this.totalTasks,
+      totalRestarts: this.totalRestarts,
+      serverPid: this.serverPid,
+    };
+  }
+
+  async _launchFresh() {
+    const pw = this.loadPlaywright();
+    const args = [
+      "--disable-background-networking",
+      "--disable-default-apps",
+      "--disable-sync",
+      "--no-first-run",
+      "--mute-audio",
+    ];
+    this.server = await pw.chromium.launchServer({
+      headless: this.headless,
+      channel: this.headless ? "chromium" : undefined,
+      args,
+    });
+    const proc = this.server.process?.();
+    this.serverPid = proc?.pid ?? null;
+    this.browser = await pw.chromium.connect(this.server.wsEndpoint());
+  }
+
+  async _wipeContext() {
+    if (this.context) {
+      try {
+        await this.context.clearCookies();
+      } catch {}
+      try {
+        await this.context.close();
+      } catch {}
+    }
+    this.context = null;
+    this.page = null;
+    this.currentUrl = "";
+
+    const leftovers = [];
+    for (const dir of this.tempDirs) {
+      try {
+        fs.rmSync(dir, { recursive: true, force: true });
+      } catch {
+        leftovers.push(dir);
+      }
+    }
+    this.tempDirs = leftovers;
+  }
+
+  async fullRestart() {
+    await this._wipeContext();
+    if (this.browser) {
+      try {
+        await this.browser.close();
+      } catch {}
+      this.browser = null;
+    }
+    const oldPid = this.serverPid;
+    if (this.server) {
+      try {
+        await this.server.close();
+      } catch {}
+      this.server = null;
+    }
+    this.serverPid = null;
+    // End ONLY this server's own leftover child processes.
+    if (oldPid) this.killTree(oldPid);
+    this.tasksSinceRestart = 0;
+    this.totalRestarts += 1;
+    await this._launchFresh();
+  }
+
+  async finishTask() {
+    await this._wipeContext();
+    this.tasksSinceRestart += 1;
+    this.totalTasks += 1;
+    if (this.tasksSinceRestart >= RELAUNCH_EVERY_N_TASKS) {
+      await this.fullRestart();
+      return true;
+    }
+    return false;
+  }
+
+  async browser_open(url, { signal } = {}) {
+    signal?.throwIfAborted();
+    const clean = validateBrowserUrl(url);
+    await this._wipeContext();
+    if (!this.browser) await this._launchFresh();
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "voidx-pw-"));
+    this.tempDirs.push(tempDir);
+    this.context = await this.browser.newContext({
+      acceptDownloads: false,
+      ignoreHTTPSErrors: false,
+      storageState: undefined,
+    });
+    this.page = await this.context.newPage();
+    await this.page.goto(clean, { waitUntil: "domcontentloaded", timeout: 30000 });
+    this.currentUrl = this.page.url() || clean;
+    const title = await this.page.title();
+    return {
+      url: this.currentUrl,
+      title,
+      tasksSinceRestart: this.tasksSinceRestart,
+      restartLimit: RELAUNCH_EVERY_N_TASKS,
+    };
+  }
+
+  async browser_read() {
+    if (!this.page) throw Error("No open Playwright tab. Call browser_open first.");
+    const text = await this.page.innerText("body");
+    return wrapUntrustedData(text, this.currentUrl || "playwright_dom");
+  }
+
+  async browser_act(step = {}, { signal } = {}) {
+    signal?.throwIfAborted();
+    if (!this.page) throw Error("No open Playwright tab. Call browser_open first.");
+    const kind = String(step.sub_action || "click").toLowerCase();
+    if (kind === "click") await this.page.click(String(step.selector || ""), { timeout: 10000 });
+    else if (kind === "fill")
+      await this.page.fill(String(step.selector || ""), String(step.text || ""), { timeout: 10000 });
+    else if (kind === "press") await this.page.keyboard.press(String(step.key || "Enter"));
+    else if (kind === "scroll") await this.page.mouse.wheel(0, Number(step.amount ?? 500));
+    else throw Error(`Unsupported browser_act: ${kind}`);
+    this.currentUrl = this.page.url() || this.currentUrl;
+    return { ok: true, url: this.currentUrl, sub_action: kind };
+  }
+
+  async shutdown() {
+    await this._wipeContext();
+    if (this.browser) {
+      try {
+        await this.browser.close();
+      } catch {}
+      this.browser = null;
+    }
+    const pid = this.serverPid;
+    if (this.server) {
+      try {
+        await this.server.close();
+      } catch {}
+      this.server = null;
+    }
+    this.serverPid = null;
+    if (pid) this.killTree(pid);
+  }
+}
+
+module.exports = {
+  RELAUNCH_EVERY_N_TASKS,
+  validateBrowserUrl,
+  PlaywrightBrowserEngine,
+};
