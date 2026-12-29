@@ -1,7 +1,7 @@
 // VOID-X v5.0 (OpenSky v0.9.19 / 84ee4f2 Fork) — Immutable Defaults & Layer 1 Prefix
 // Not built from scratch; extends saadkamal/opensky (MIT).
 
-const APP_VERSION = "5.0.0";
+const APP_VERSION = "5.0.1";
 const MAX_MASTER_PROMPT_CHARS = 12000;
 
 const ALLOWED_VOIDX_ACTIONS = Object.freeze([

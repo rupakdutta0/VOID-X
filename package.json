@@ -1,7 +1,7 @@
 {
   "name": "void-x",
   "productName": "VOID-X",
-  "version": "5.0.0",
+  "version": "5.0.1",
   "private": true,
   "description": "VOID-X v5.0 — Windows AI Desktop Agent (forked from saadkamal/opensky v0.9.19, commit 84ee4f2 — NOT built from scratch)",
   "author": "Saad Kamal, Opensky contributors, and VOID-X contributors",

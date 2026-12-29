@@ -450,14 +450,21 @@ async function startVoice(automatic, trialId) {
   }
   checkAudio();
   const rate = session.rate || 24000;
-  context = new AudioContext({ sampleRate: rate });
+  try {
+    context = new AudioContext({ sampleRate: rate });
+  } catch {
+    // Bluetooth/USB headsets on Windows may reject fixed 16k/24k rates.
+    context = new AudioContext();
+  }
+  const actualRate = context.sampleRate || rate;
+  const expectedBytes = Math.floor(actualRate / 50) * 2;
   await context.audioWorklet.addModule("audio.js");
   if (v !== version) return;
   const processor = new AudioWorkletNode(context, "pcm");
   processor.onprocessorerror = audioFailed;
   processor.port.onmessage = ({ data }) => {
     if (!voice || v !== version) return;
-    if (data?.byteLength !== rate / 25) return audioFailed();
+    if (data?.byteLength !== expectedBytes) return audioFailed();
     lastBlock = performance.now();
     if (!audioReady) {
       audioReady = true;

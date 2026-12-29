@@ -122,18 +122,28 @@ function buildEndpointUrl(baseUrl, endpoint) {
   return norm ? `${norm}/${ep}` : `/${ep}`;
 }
 
+const STT_DEFAULT_PRESET = "Groq";
+
 function isLocalUrl(rawUrl) {
   try {
-    const host = (new URL(String(rawUrl)).hostname || "").toLowerCase();
+    const host = (new URL(String(rawUrl)).hostname || "")
+      .toLowerCase()
+      .replace(/^\[|\]$/g, "");
     return ["localhost", "127.0.0.1", "::1", "0.0.0.0"].includes(host);
   } catch {
     return false;
   }
 }
 
+function safeTimeoutMs(value, fallbackSec = 60, minMs = 5000) {
+  const sec = Number(value);
+  const validSec = value !== "" && value != null && Number.isFinite(sec) && sec > 0 ? sec : fallbackSec;
+  return Math.max(minMs, Math.round(validSec * 1000));
+}
+
 function isReasoningModel(modelName) {
   const tail = String(modelName || "").trim().toLowerCase().split("/").pop();
-  return /^(?:o1|o3|o4|gpt-5)/.test(tail);
+  return /^(?:o1|o3|o4|gpt-5)(?:$|[.\-_:])/.test(tail);
 }
 
 function classifyComplexity(command, screenHint = "") {
@@ -207,14 +217,17 @@ function adjacentTierOrder(targetTier) {
 function suggestedMaxTokensFromError(errorText, current) {
   const text = String(errorText || "");
   if (
-    !/(max_tokens|max_completion_tokens|maximum output|output token|less than or equal)/i.test(
+    !/(max_tokens|max_completion_tokens|maximum output|output token|less than or equal|range of|between \d+ and \d+)/i.test(
       text,
     )
   )
     return null;
-  const m = text.match(
-    /(?:<=|at most|maximum(?: of)?|limit(?: is)?|must be less than or equal to|supports at most)\s*([1-9]\d{2,6})/i,
-  );
+  const m =
+    text.match(
+      /(?:<=|at most|maximum(?: of)?|limit(?: is)?|must be less than or equal to|supports at most)\s*([1-9]\d{2,6})/i,
+    ) ||
+    text.match(/range\s+(?:of\s+)?[\[(]\s*\d+\s*,\s*([1-9]\d{2,6})\s*[\])]/i) ||
+    text.match(/between\s+\d+\s+and\s+([1-9]\d{2,6})/i);
   if (m) {
     const val = Number(m[1]);
     if (val >= 64 && val < current) return val;
@@ -225,25 +238,54 @@ function suggestedMaxTokensFromError(errorText, current) {
   return null;
 }
 
-async function defaultOpenAICaller(provider, apiKey, messages, maxOutputTokens, signal) {
-  const url = buildEndpointUrl(provider.base_url, "chat/completions");
-  if (!provider.base_url) return { status: 400, error: "Base URL is empty.", latencyMs: 0 };
+function shouldSwitchToMaxCompletionTokens(errorText) {
+  const text = String(errorText || "");
+  return /max_completion_tokens/i.test(text) && /unsupported|not supported|instead/i.test(text);
+}
+
+function shouldDropTemperature(errorText) {
+  const text = String(errorText || "");
+  return /temperature/i.test(text) && /unsupported|not supported|only the default|does not support/i.test(text);
+}
+
+async function defaultOpenAICaller(
+  provider,
+  apiKey,
+  messages,
+  maxOutputTokens,
+  signal,
+  options = {},
+) {
+  const rawBaseUrl = String(provider?.base_url || "").trim();
+  if (!rawBaseUrl) return { status: 400, error: "Base URL is empty.", latencyMs: 0 };
+  const model = String(provider?.model_name || "").trim();
+  if (!model) return { status: 400, error: "Model name is empty.", latencyMs: 0 };
+
+  const url = buildEndpointUrl(rawBaseUrl, "chat/completions");
+  const cleanKey = typeof apiKey === "string" ? apiKey.trim() : "";
   const headers = {
     "Content-Type": "application/json",
     ...(provider.custom_headers || {}),
   };
-  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+  if (cleanKey) headers.Authorization = `Bearer ${cleanKey}`;
 
-  const model = String(provider.model_name || "").trim();
+  const useCompletionTokens =
+    options.useCompletionTokens ?? isReasoningModel(model);
+  const omitTemperature = options.omitTemperature ?? useCompletionTokens;
+
   const body = { model, messages };
-  if (isReasoningModel(model)) {
+  if (useCompletionTokens) {
     body.max_completion_tokens = maxOutputTokens;
   } else {
-    body.temperature = Number(provider.temperature ?? 0.1);
     body.max_tokens = maxOutputTokens;
   }
+  if (!omitTemperature) {
+    const rawTemp = provider.temperature;
+    const parsedTemp = rawTemp !== "" && rawTemp != null ? Number(rawTemp) : 0.1;
+    body.temperature = Number.isFinite(parsedTemp) ? parsedTemp : 0.1;
+  }
 
-  const timeoutMs = Math.max(5000, Number(provider.timeout_sec ?? 60) * 1000);
+  const timeoutMs = safeTimeoutMs(provider.timeout_sec, 60);
   const sig = signal
     ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
     : AbortSignal.timeout(timeoutMs);
@@ -257,25 +299,36 @@ async function defaultOpenAICaller(provider, apiKey, messages, maxOutputTokens, 
       signal: sig,
     });
     const latencyMs = Math.round(performance.now() - t0);
+    // Read body ONCE so non-JSON responses never throw "Body has already been read".
+    const rawBody = await resp.text();
     let data;
     try {
-      data = await resp.json();
+      data = JSON.parse(rawBody);
     } catch {
-      data = { text: await resp.text() };
+      data = { text: rawBody };
     }
+    const errText = resp.ok
+      ? ""
+      : require("./audit")
+          .sanitizeSecrets(rawBody || JSON.stringify(data), cleanKey ? [cleanKey] : [])
+          .slice(0, 350);
     return {
       status: resp.status,
       data,
-      error: resp.ok ? "" : JSON.stringify(data).slice(0, 350),
+      error: errText,
       latencyMs,
     };
   } catch (err) {
     const latencyMs = Math.round(performance.now() - t0);
     if (signal?.aborted) throw err;
-    const hint = isLocalUrl(url) ? " (is local server running?)" : "";
+    const hint = isLocalUrl(url) ? " (is your local server running?)" : "";
     return {
       status: err?.name === "TimeoutError" ? 504 : 503,
-      error: String(err?.message || err) + hint,
+      error:
+        require("./audit").sanitizeSecrets(
+          String(err?.message || err),
+          cleanKey ? [cleanKey] : [],
+        ) + hint,
       latencyMs,
     };
   }
@@ -294,16 +347,36 @@ class SmartRouter {
     getProviders = () => [],
     getSecret = () => null,
     onStatus = () => {},
+    onInvalidCleared = () => {},
     caller = defaultOpenAICaller,
     sleep = (ms, signal) => delay(ms, undefined, { signal }),
   } = {}) {
-    Object.assign(this, { getProviders, getSecret, onStatus, caller, sleep });
+    Object.assign(this, {
+      getProviders,
+      getSecret,
+      onStatus,
+      onInvalidCleared,
+      caller,
+      sleep,
+    });
     this.invalidIds = new Set();
     this.activeBackoffSec = 0;
   }
 
-  resetInvalidFlag(id) {
-    this.invalidIds.delete(String(id));
+  resetInvalidFlag(idOrProvider) {
+    if (idOrProvider && typeof idOrProvider === "object") {
+      const id = String(idOrProvider.id || "");
+      this.invalidIds.delete(id);
+      if (idOrProvider.status === "invalid_key") idOrProvider.status = "ok";
+      this.onInvalidCleared(id);
+      return;
+    }
+    const id = String(idOrProvider);
+    this.invalidIds.delete(id);
+    for (const p of this.getProviders()) {
+      if (p && String(p.id) === id && p.status === "invalid_key") p.status = "ok";
+    }
+    this.onInvalidCleared(id);
   }
 
   getCandidates(targetTier) {
@@ -330,6 +403,42 @@ class SmartRouter {
       }
     }
     return out;
+  }
+
+  async _callWithCompatRetries(provider, key, messages, initialMaxOut, signal) {
+    let maxOut = initialMaxOut;
+    let useCompletionTokens = isReasoningModel(provider.model_name);
+    let omitTemperature = useCompletionTokens;
+    let resp = await this.caller(provider, key, messages, maxOut, signal, {
+      useCompletionTokens,
+      omitTemperature,
+    });
+    signal?.throwIfAborted();
+
+    for (let attempt = 0; attempt < 4 && (resp.status === 400 || resp.status === 422); attempt++) {
+      let changed = false;
+      if (!useCompletionTokens && shouldSwitchToMaxCompletionTokens(resp.error)) {
+        useCompletionTokens = true;
+        omitTemperature = true;
+        changed = true;
+      } else if (!omitTemperature && shouldDropTemperature(resp.error)) {
+        omitTemperature = true;
+        changed = true;
+      } else {
+        const retryCap = suggestedMaxTokensFromError(resp.error, maxOut);
+        if (retryCap !== null) {
+          maxOut = retryCap;
+          changed = true;
+        }
+      }
+      if (!changed) break;
+      resp = await this.caller(provider, key, messages, maxOut, signal, {
+        useCompletionTokens,
+        omitTemperature,
+      });
+      signal?.throwIfAborted();
+    }
+    return { resp, maxOut };
   }
 
   async routeChat({
@@ -374,21 +483,18 @@ class SmartRouter {
           backoffSec: 0,
         });
 
-        let resp = await this.caller(provider, key, messages, maxOut, signal);
-        signal?.throwIfAborted();
-
-        if (resp.status === 400 || resp.status === 422) {
-          const retryCap = suggestedMaxTokensFromError(resp.error, maxOut);
-          if (retryCap !== null) {
-            maxOut = retryCap;
-            resp = await this.caller(provider, key, messages, maxOut, signal);
-            signal?.throwIfAborted();
-          }
-        }
+        const { resp, maxOut: usedMaxOut } = await this._callWithCompatRetries(
+          provider,
+          key,
+          messages,
+          maxOut,
+          signal,
+        );
+        maxOut = usedMaxOut;
 
         if (resp.status >= 200 && resp.status < 300) {
           this.activeBackoffSec = 0;
-          this.invalidIds.delete(pid);
+          this.resetInvalidFlag(provider);
           this.onStatus({
             state: "ok",
             tier: targetTier,
@@ -414,6 +520,7 @@ class SmartRouter {
 
         if (resp.status === 401 || resp.status === 403) {
           this.invalidIds.add(pid);
+          provider.status = "invalid_key";
           allRateLimited = false;
           lastError = `${provider.provider_name || pid}: HTTP ${resp.status} invalid key`;
           this.onStatus({ state: "invalid_key", provider: provider.provider_name || pid, tier: targetTier });
@@ -443,14 +550,23 @@ class SmartRouter {
   }
 
   async fetchModels(provider, apiKey = null, signal) {
-    const url = buildEndpointUrl(provider.base_url, "models");
+    const rawBaseUrl = String(provider?.base_url || "").trim();
+    if (!rawBaseUrl) throw Error("Base URL is empty.");
+    const url = buildEndpointUrl(rawBaseUrl, "models");
     const headers = { ...(provider.custom_headers || {}) };
-    const key = apiKey || (provider.api_key_ref ? this.getSecret(provider.api_key_ref) : null);
+    const rawKey = apiKey || (provider.api_key_ref ? this.getSecret(provider.api_key_ref) : null);
+    const key = typeof rawKey === "string" ? rawKey.trim() : "";
     if (key) headers.Authorization = `Bearer ${key}`;
-    const resp = await fetch(url, {
-      headers,
-      signal: signal || AbortSignal.timeout(20000),
-    });
+    let resp;
+    try {
+      resp = await fetch(url, {
+        headers,
+        signal: signal || AbortSignal.timeout(safeTimeoutMs(provider.timeout_sec, 20)),
+      });
+    } catch (err) {
+      const hint = isLocalUrl(url) ? " (is your local server running?)" : "";
+      throw Error(String(err?.message || err) + hint);
+    }
     if (!resp.ok) throw Error(`HTTP ${resp.status} fetching ${url}`);
     const payload = await resp.json();
     const list = Array.isArray(payload?.data)
@@ -475,14 +591,18 @@ class SmartRouter {
   async testConnection(provider, plainKey = null) {
     const key = plainKey || (provider.api_key_ref ? this.getSecret(provider.api_key_ref) : null);
     const detected = detectMaxOutputTokens(provider.model_name);
-    const resp = await this.caller(
+    const testCap = isReasoningModel(provider.model_name)
+      ? Math.min(detected, 256)
+      : Math.min(detected, 64);
+    const { resp } = await this._callWithCompatRetries(
       provider,
       key,
       [{ role: "user", content: "Reply with OK" }],
-      Math.min(detected, 64),
+      testCap,
+      undefined,
     );
     const ok = resp.status >= 200 && resp.status < 300;
-    if (ok && provider.id) this.invalidIds.delete(String(provider.id));
+    if (ok && provider) this.resetInvalidFlag(provider);
     return {
       ok,
       statusCode: resp.status,
@@ -498,13 +618,16 @@ module.exports = {
   SELECTOR_TIERS,
   RETRY_DELAYS,
   PROVIDER_PRESETS,
+  STT_DEFAULT_PRESET,
   normalizeBaseUrl,
   buildEndpointUrl,
   isLocalUrl,
+  safeTimeoutMs,
   isReasoningModel,
   classifyComplexity,
   shouldSkipModelForLocalUI,
   detectMaxOutputTokens,
+  suggestedMaxTokensFromError,
   adjacentTierOrder,
   SmartRouter,
 };

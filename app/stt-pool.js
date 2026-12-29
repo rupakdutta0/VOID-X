@@ -1,7 +1,14 @@
 // VOID-X v5.0 — API-Based STT Failover Pool (app/stt-pool.js)
 // RAM-only WAV buffers (zero disk writes). Keeps OpenSky's bundled Whisper optional.
 
-const { buildEndpointUrl, isLocalUrl } = require("./router");
+const {
+  PROVIDER_PRESETS,
+  STT_DEFAULT_PRESET,
+  buildEndpointUrl,
+  isLocalUrl,
+  safeTimeoutMs,
+} = require("./router");
+const { sanitizeSecrets } = require("./audit");
 
 function generateSilentWav(durationSec = 0.25, sampleRate = 16000) {
   const numSamples = Math.max(1, Math.floor(sampleRate * durationSec));
@@ -23,11 +30,22 @@ function generateSilentWav(durationSec = 0.25, sampleRate = 16000) {
   return buf;
 }
 
+function defaultSttModelForProvider(provider) {
+  const explicit = String(provider?.model_name || "").trim();
+  if (explicit) return explicit;
+  const lowUrl = String(provider?.base_url || "").toLowerCase();
+  if (lowUrl.includes("groq.com")) return PROVIDER_PRESETS.Groq.default_stt_model;
+  if (lowUrl.includes("mistral.ai")) return PROVIDER_PRESETS.Mistral.default_stt_model;
+  return "whisper-1";
+}
+
 async function defaultSTTCaller(provider, apiKey, wavBuffer, promptHint, signal) {
-  const url = buildEndpointUrl(provider.base_url, "audio/transcriptions");
-  if (!provider.base_url) return { status: 400, error: "STT Base URL is empty.", latencyMs: 0 };
+  const rawBaseUrl = String(provider?.base_url || "").trim();
+  if (!rawBaseUrl) return { status: 400, error: "STT Base URL is empty.", latencyMs: 0 };
+  const url = buildEndpointUrl(rawBaseUrl, "audio/transcriptions");
+  const cleanKey = typeof apiKey === "string" ? apiKey.trim() : "";
   const headers = { ...(provider.custom_headers || {}) };
-  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+  if (cleanKey) headers.Authorization = `Bearer ${cleanKey}`;
 
   const form = new FormData();
   form.append(
@@ -35,11 +53,11 @@ async function defaultSTTCaller(provider, apiKey, wavBuffer, promptHint, signal)
     new Blob([wavBuffer], { type: "audio/wav" }),
     "audio.wav",
   );
-  form.append("model", String(provider.model_name || "whisper-1").trim() || "whisper-1");
+  form.append("model", defaultSttModelForProvider(provider));
   const hint = String(promptHint || "").trim();
   if (hint) form.append("prompt", hint.slice(0, 400));
 
-  const timeoutMs = Math.max(5000, Number(provider.timeout_sec ?? 45) * 1000);
+  const timeoutMs = safeTimeoutMs(provider.timeout_sec, 45);
   const sig = signal
     ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
     : AbortSignal.timeout(timeoutMs);
@@ -48,24 +66,30 @@ async function defaultSTTCaller(provider, apiKey, wavBuffer, promptHint, signal)
   try {
     const resp = await fetch(url, { method: "POST", headers, body: form, signal: sig });
     const latencyMs = Math.round(performance.now() - t0);
+    // Read body ONCE to avoid "TypeError: Body is unusable: Body has already been read"
+    const rawBody = await resp.text();
     if (!resp.ok) {
-      return { status: resp.status, error: (await resp.text()).slice(0, 350), latencyMs };
+      return {
+        status: resp.status,
+        error: sanitizeSecrets(rawBody, cleanKey ? [cleanKey] : []).slice(0, 350),
+        latencyMs,
+      };
     }
     let text = "";
     try {
-      const json = await resp.json();
-      text = typeof json === "object" ? String(json?.text || "").trim() : String(json).trim();
+      const json = JSON.parse(rawBody);
+      text = json && typeof json === "object" ? String(json.text || "").trim() : String(json ?? "").trim();
     } catch {
-      text = (await resp.text()).trim();
+      text = rawBody.trim();
     }
     return { status: resp.status, text, latencyMs };
   } catch (err) {
     const latencyMs = Math.round(performance.now() - t0);
     if (signal?.aborted) throw err;
-    const hintMsg = isLocalUrl(url) ? " (is local Whisper server running?)" : "";
+    const hintMsg = isLocalUrl(url) ? " (is your local Whisper server running?)" : "";
     return {
       status: err?.name === "TimeoutError" ? 504 : 503,
-      error: String(err?.message || err) + hintMsg,
+      error: sanitizeSecrets(String(err?.message || err), cleanKey ? [cleanKey] : []) + hintMsg,
       latencyMs,
     };
   }
@@ -76,14 +100,26 @@ class STTPool {
     getProviders = () => [],
     getSecret = () => null,
     getHint = () => "",
+    onInvalidCleared = () => {},
     caller = defaultSTTCaller,
   } = {}) {
-    Object.assign(this, { getProviders, getSecret, getHint, caller });
+    Object.assign(this, { getProviders, getSecret, getHint, onInvalidCleared, caller });
     this.invalidIds = new Set();
   }
 
-  resetInvalidFlag(id) {
-    this.invalidIds.delete(String(id));
+  resetInvalidFlag(idOrProvider) {
+    if (idOrProvider && typeof idOrProvider === "object") {
+      this.invalidIds.delete(String(idOrProvider.id || ""));
+      if (idOrProvider.status === "invalid_key") idOrProvider.status = "ok";
+      this.onInvalidCleared(String(idOrProvider.id || ""));
+      return;
+    }
+    const id = String(idOrProvider);
+    this.invalidIds.delete(id);
+    for (const p of this.getProviders()) {
+      if (p && String(p.id) === id && p.status === "invalid_key") p.status = "ok";
+    }
+    this.onInvalidCleared(id);
   }
 
   hasEnabledProvider() {
@@ -109,7 +145,7 @@ class STTPool {
       const resp = await this.caller(provider, key, wavBuffer, hint, signal);
       signal?.throwIfAborted();
       if (resp.status >= 200 && resp.status < 300) {
-        this.invalidIds.delete(pid);
+        this.resetInvalidFlag(provider);
         return {
           text: resp.text,
           providerId: pid,
@@ -119,6 +155,7 @@ class STTPool {
       }
       if (resp.status === 401 || resp.status === 403) {
         this.invalidIds.add(pid);
+        provider.status = "invalid_key";
       }
       lastError = `${provider.provider_name || pid}: HTTP ${resp.status} ${resp.error || ""}`;
     }
@@ -129,7 +166,9 @@ class STTPool {
     const key = plainKey || (provider.api_key_ref ? this.getSecret(provider.api_key_ref) : null);
     const resp = await this.caller(provider, key, generateSilentWav(), this.getHint());
     const ok = resp.status >= 200 && resp.status < 300;
-    if (ok && provider.id) this.invalidIds.delete(String(provider.id));
+    if (ok && provider) {
+      this.resetInvalidFlag(provider);
+    }
     return {
       ok,
       statusCode: resp.status,
@@ -139,4 +178,9 @@ class STTPool {
   }
 }
 
-module.exports = { STTPool, generateSilentWav };
+module.exports = {
+  STT_DEFAULT_PRESET,
+  STTPool,
+  generateSilentWav,
+  defaultSttModelForProvider,
+};

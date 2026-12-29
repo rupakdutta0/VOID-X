@@ -211,7 +211,7 @@ function saveConfig(config, prefs, storage, env = process.env) {
           : ""
         : config.speed,
     language: languageCode(prefs.language ?? config.language),
-    preferences: prefs.preferences.slice(0, 3000),
+    preferences: String(prefs.preferences ?? "").slice(0, 12000),
     onboarded: true,
     autoListen:
       typeof prefs.autoListen === "boolean"

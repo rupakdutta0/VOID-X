@@ -3,9 +3,10 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const SECRET_PATTERNS = [
-  [/\b(sk|gsk|nvapi|rk|pk)_[A-Za-z0-9_-]{10,}\b/g, "$1_[REDACTED]"],
-  [/\bsk-[A-Za-z0-9_-]{12,}\b/g, "sk-[REDACTED]"],
+  [/\b(sk|gsk|nvapi|rk|pk|hf)_[A-Za-z0-9_-]{10,}\b/g, "$1_[REDACTED]"],
+  [/\b(sk|xai)-[A-Za-z0-9_-]{12,}\b/g, "$1-[REDACTED]"],
   [/\bgh[pousr]_[A-Za-z0-9_]{12,}\b/g, "gh_[REDACTED]"],
+  [/\bglpat-[A-Za-z0-9_-]{12,}\b/g, "glpat-[REDACTED]"],
   [/\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, "xox-[REDACTED]"],
   [/\bAIza[A-Za-z0-9_-]{20,}\b/g, "AIza[REDACTED]"],
   [/(Bearer\s+)[A-Za-z0-9._~+/-]+=*/gi, "$1[REDACTED]"],

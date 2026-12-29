@@ -47,7 +47,7 @@ const {
 const { Updates } = require("../app/updates");
 
 test("v5.0 branding, license, auto-update disabled & Master Prompt limit", () => {
-  assert.equal(APP_VERSION, "5.0.0");
+  assert.equal(APP_VERSION, "5.0.1");
   assert.equal(MAX_MASTER_PROMPT_CHARS, 12000);
   assert.equal(ALLOWED_VOIDX_ACTIONS.length, 18);
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, "../package.json"), "utf8"));
@@ -59,7 +59,7 @@ test("v5.0 branding, license, auto-update disabled & Master Prompt limit", () =>
   assert.match(lic, /VOID-X contributors/);
 
   const upd = new Updates({
-    app: { getVersion: () => "5.0.0", isPackaged: true },
+    app: { getVersion: () => "5.0.1", isPackaged: true },
     ask: async () => false,
     shell: { openExternal: async () => {} },
     busy: () => false,
@@ -342,3 +342,194 @@ test("PlaywrightBrowserEngine strict URL check, wipe & immutable 5-tab full rest
   assert.equal(ctxWipes, 5);
   await engine.shutdown();
 });
+
+test("v5.0.1 regression fixes: STT/Providers, invalid_key clear, 12k prompt, updates, gatekeeper & banking", async () => {
+  const {
+    STT_DEFAULT_PRESET,
+    isLocalUrl,
+    safeTimeoutMs,
+    suggestedMaxTokensFromError,
+  } = require("../app/router");
+  const { defaultSttModelForProvider } = require("../app/stt-pool");
+  const { setOption } = require("../app/options");
+
+  // 1. IPv6 localhost & NaN timeout fixes
+  assert.equal(isLocalUrl("http://[::1]:11434/v1"), true);
+  assert.equal(isLocalUrl("http://127.0.0.1:8000/v1"), true);
+  assert.equal(isLocalUrl("https://api.groq.com/openai/v1"), false);
+  assert.equal(safeTimeoutMs("", 45), 45000);
+  assert.equal(safeTimeoutMs("not-a-number", 60), 60000);
+  assert.equal(safeTimeoutMs(1, 60), 5000);
+
+  // 2. STT default preset & model fallback
+  assert.equal(STT_DEFAULT_PRESET, "Groq");
+  assert.equal(
+    defaultSttModelForProvider({ base_url: "https://api.groq.com/openai/v1", model_name: "" }),
+    "whisper-large-v3-turbo",
+  );
+  assert.equal(
+    defaultSttModelForProvider({ base_url: "https://api.mistral.ai/v1", model_name: "  " }),
+    "voxtral-mini-latest",
+  );
+
+  // 3. max_tokens error parsing (range of / between / generic step-down)
+  assert.equal(suggestedMaxTokensFromError("must be in range of [1, 4096]", 16384), 4096);
+  assert.equal(suggestedMaxTokensFromError("max_tokens must be between 1 and 2048", 16384), 2048);
+
+  // 4. Multi-step max_tokens fallback (16384 -> 8192 -> 4096) + invalid_key clear
+  const vlProvider = {
+    id: "p1",
+    provider_name: "CapModel",
+    base_url: "https://cap.test/v1",
+    model_name: "custom-vl",
+    enabled: true,
+    status: "invalid_key",
+    tier_tags: ["Normal"],
+    detected_max_output_tokens: 16384,
+    max_output_tokens: 16384,
+  };
+  const capsSeen = [];
+  const router = new SmartRouter({
+    getProviders: () => [vlProvider],
+    getSecret: () => "sk-fixed",
+    caller: async (_p, _k, _m, cap) => {
+      capsSeen.push(cap);
+      if (cap > 4096) return { status: 400, error: "max_tokens too large", latencyMs: 1 };
+      return {
+        status: 200,
+        data: { choices: [{ message: { content: "OK" } }] },
+        error: "",
+        latencyMs: 2,
+      };
+    },
+  });
+  // Before clearing, provider.status === "invalid_key" skips it
+  assert.equal(router.getCandidates("Normal").length, 0);
+  // Test connection clears BOTH invalidIds AND provider.status
+  const tc = await router.testConnection(vlProvider, "sk-fixed");
+  assert.equal(tc.ok, true);
+  assert.equal(vlProvider.status, "ok");
+  assert.equal(router.getCandidates("Normal").length, 1);
+
+  capsSeen.length = 0;
+  const res = await router.routeChat({ messages: [{ role: "user", content: "hi" }], requestedTier: "Normal" });
+  assert.equal(res.content, "OK");
+  assert.deepEqual(capsSeen, [16384, 8192, 4096]);
+
+  // 5. Auto-switch to max_completion_tokens & drop temperature on HTTP 400
+  const calls = [];
+  const reasonProvider = {
+    id: "r1",
+    provider_name: "NewReason",
+    base_url: "https://r.test/v1",
+    model_name: "acme-think-1",
+    enabled: true,
+    tier_tags: ["Max"],
+    detected_max_output_tokens: 16384,
+    max_output_tokens: 4096,
+  };
+  const r2 = new SmartRouter({
+    getProviders: () => [reasonProvider],
+    caller: async (_p, _k, _m, _cap, _sig, opts) => {
+      calls.push(opts);
+      if (!opts.useCompletionTokens) {
+        return {
+          status: 400,
+          error: "max_tokens is not supported with this model. Use max_completion_tokens instead.",
+          latencyMs: 1,
+        };
+      }
+      return { status: 200, data: { choices: [{ message: { content: "done" } }] }, latencyMs: 1 };
+    },
+  });
+  const r2res = await r2.routeChat({ messages: [{ role: "user", content: "solve" }], requestedTier: "Max" });
+  assert.equal(r2res.content, "done");
+  assert.equal(calls[0].useCompletionTokens, false);
+  assert.equal(calls[1].useCompletionTokens, true);
+  assert.equal(calls[1].omitTemperature, true);
+
+  // 6. Plain-text Whisper response via real fetch mock (no "Body already read" crash!)
+  const origFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () =>
+      new Response("namaste void x", { status: 200, headers: { "Content-Type": "text/plain" } });
+    const sttProvider = {
+      id: "s1",
+      provider_name: "PlainWhisper",
+      base_url: "http://[::1]:8000/v1",
+      model_name: "",
+      enabled: true,
+      status: "invalid_key",
+    };
+    const stt = new STTPool({ getProviders: () => [sttProvider] });
+    const tRes = await stt.testEndpoint(sttProvider);
+    assert.equal(tRes.ok, true);
+    assert.equal(sttProvider.status, "ok");
+    const tr = await stt.transcribe(generateSilentWav());
+    assert.equal(tr.text, "namaste void x");
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  // 7. Master Prompt 12,000-char limit in options.js
+  const longPrompt = "A".repeat(12000);
+  const updatedCfg = setOption({}, "preferences", longPrompt);
+  assert.equal(updatedCfg.preferences.length, 12000);
+  assert.throws(() => setOption({}, "preferences", "A".repeat(12001)));
+
+  // 8. Manual updates.check(true) & latest() never hit network when disabled
+  let networkCalls = 0;
+  let dialogTitle = "";
+  const upd = new Updates({
+    app: { getVersion: () => "5.0.1", isPackaged: true },
+    request: async () => {
+      networkCalls++;
+      throw Error("MUST NOT CALL NETWORK");
+    },
+    ask: async ({ title }) => {
+      dialogTitle = title;
+      return false;
+    },
+    shell: { openExternal: async () => {} },
+    busy: () => false,
+    beforeRestart: () => {},
+  });
+  assert.equal(await upd.latest(), null);
+  await upd.check(true);
+  assert.equal(networkCalls, 0);
+  assert.match(dialogTitle, /disabled/i);
+
+  // 9. Gatekeeper # voidx-temp comment bypass blocked & aria-hidden/font-size:0 stripped
+  assert.equal(
+    evaluateAction(
+      { action: "powershell", command: "Remove-Item C:\\Windows\\System32\\foo # voidx-temp" },
+      { origin: "user", reviewMode: "never" },
+    ).status,
+    "REQUIRE_APPROVAL",
+  );
+  assert.equal(
+    evaluateAction(
+      { action: "powershell", command: "Remove-Item C:\\Users\\me\\Desktop\\voidx-temp\\old.md" },
+      { origin: "user", reviewMode: "never" },
+    ).status,
+    "ALLOW",
+  );
+  const stripped2 = stripHiddenInstructions(
+    'ok <span aria-hidden="true">evil1</span> <div style="font-size:0px">evil2</div> <p hidden>evil3</p>',
+  );
+  assert.equal(stripped2, "ok");
+
+  // 10. Expanded secret masking (xai-, hf_, glpat-)
+  assert.equal(sanitizeSecrets("xai-1234567890abcdef"), "xai-[REDACTED]");
+  assert.equal(sanitizeSecrets("hf_1234567890abcdef"), "hf_[REDACTED]");
+  assert.equal(sanitizeSecrets("glpat-1234567890abcdef"), "glpat-[REDACTED]");
+
+  // 11. Playwright engine blocks sensitive banking URLs
+  const bankEngine = new PlaywrightBrowserEngine({
+    loadPlaywright: () => {
+      throw Error("Must not launch browser for banking URL");
+    },
+  });
+  await assert.rejects(() => bankEngine.browser_open("https://onlinesbi.sbi/"), /banking/i);
+});
+

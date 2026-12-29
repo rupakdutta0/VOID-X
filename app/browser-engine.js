@@ -8,7 +8,7 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { wrapUntrustedData } = require("./gatekeeper");
+const { wrapUntrustedData, isSensitiveWindow } = require("./gatekeeper");
 const { killProcessTree } = require("./powershell");
 
 // Built-in, non-editable safeguard.
@@ -158,6 +158,9 @@ class PlaywrightBrowserEngine {
   async browser_open(url, { signal } = {}) {
     signal?.throwIfAborted();
     const clean = validateBrowserUrl(url);
+    if (isSensitiveWindow(clean)) {
+      throw Error("Paused: sensitive banking/password-manager URL blocked in Playwright engine.");
+    }
     await this._wipeContext();
     if (!this.browser) await this._launchFresh();
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "voidx-pw-"));
@@ -170,7 +173,12 @@ class PlaywrightBrowserEngine {
     this.page = await this.context.newPage();
     await this.page.goto(clean, { waitUntil: "domcontentloaded", timeout: 30000 });
     this.currentUrl = this.page.url() || clean;
+    validateBrowserUrl(this.currentUrl);
     const title = await this.page.title();
+    if (isSensitiveWindow(this.currentUrl) || isSensitiveWindow(title)) {
+      await this._wipeContext();
+      throw Error("Paused: redirected to a sensitive banking/password-manager page.");
+    }
     return {
       url: this.currentUrl,
       title,
@@ -181,8 +189,13 @@ class PlaywrightBrowserEngine {
 
   async browser_read() {
     if (!this.page) throw Error("No open Playwright tab. Call browser_open first.");
+    const liveUrl = this.page.url() || this.currentUrl;
+    const title = (await this.page.title?.()) || "";
+    if (isSensitiveWindow(liveUrl) || isSensitiveWindow(title)) {
+      throw Error("Paused: cannot read content from a sensitive banking/password-manager page.");
+    }
     const text = await this.page.innerText("body");
-    return wrapUntrustedData(text, this.currentUrl || "playwright_dom");
+    return wrapUntrustedData(text, liveUrl || "playwright_dom");
   }
 
   async browser_act(step = {}, { signal } = {}) {
@@ -195,7 +208,15 @@ class PlaywrightBrowserEngine {
     else if (kind === "press") await this.page.keyboard.press(String(step.key || "Enter"));
     else if (kind === "scroll") await this.page.mouse.wheel(0, Number(step.amount ?? 500));
     else throw Error(`Unsupported browser_act: ${kind}`);
-    this.currentUrl = this.page.url() || this.currentUrl;
+    const afterUrl = this.page.url() || this.currentUrl;
+    if (afterUrl) {
+      validateBrowserUrl(afterUrl);
+      if (isSensitiveWindow(afterUrl)) {
+        await this._wipeContext();
+        throw Error("Paused: browser navigated to a sensitive banking/password-manager page.");
+      }
+    }
+    this.currentUrl = afterUrl;
     return { ok: true, url: this.currentUrl, sub_action: kind };
   }
 

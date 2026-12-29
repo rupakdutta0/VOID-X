@@ -184,10 +184,11 @@ class Updates {
     );
   }
   async latest() {
+    if (this.disabled) return null;
     const response = await this.request(catalog, {
       headers: {
         Accept: "application/vnd.github+json",
-        "User-Agent": "Opensky-update-check",
+        "User-Agent": "VOID-X-update-check",
       },
       redirect: "error",
       signal: AbortSignal.timeout(12000),
@@ -209,11 +210,23 @@ class Updates {
     return !!action && accepted === true;
   }
   canInstall(update) {
-    return this.app.isPackaged && update.automatic && this.installs();
+    return !this.disabled && this.app.isPackaged && update.automatic && this.installs();
   }
   // A daily check is quiet: it downloads the update and leaves an offer.
   // Someone who asks while that runs joins it instead of starting another.
   async check(manual = true) {
+    if (this.disabled) {
+      if (manual) {
+        await this.confirm(
+          this.tr("Updates are disabled in VOID-X"),
+          this.tr(
+            "You’re running VOID-X {version}. Official OpenSky auto-update is disabled so upstream releases cannot overwrite this fork.",
+            { version: this.current },
+          ),
+        );
+      }
+      return;
+    }
     if (this.checking) {
       if (!manual || !this.quiet) return;
       this.quiet = false;

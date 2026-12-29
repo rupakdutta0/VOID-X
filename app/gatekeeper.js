@@ -7,7 +7,9 @@ const ZERO_WIDTH_RE = /[\u200b\u200c\u200d\u200e\u200f\u202a-\u202e\u2060\ufeff]
 const HTML_COMMENT_RE = /<!--[\s\S]*?-->/g;
 const SCRIPT_STYLE_RE = /<(script|style|noscript)\b[^>]*>[\s\S]*?<\/\1>/gi;
 const HIDDEN_STYLE_RE =
-  /<([a-z0-9]+)\b[^>]*style\s*=\s*["'][^"']*(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:\.0+)?(?:\s*;|\s*$|\s*["']))[^"']*["'][^>]*>[\s\S]*?<\/\1>/gi;
+  /<([a-z0-9]+)\b[^>]*style\s*=\s*["'][^"']*(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:\.0+)?|font-size\s*:\s*0(?:\.0+)?(?:px|em|rem|%)?)(?=\s*(?:;|$|["']))[^"']*["'][^>]*>[\s\S]*?<\/\1>/gi;
+const HIDDEN_ATTR_RE =
+  /<([a-z0-9]+)\b[^>]*(?:\bhidden\b|\baria-hidden\s*=\s*["']true["'])[^>]*>[\s\S]*?<\/\1>/gi;
 const UNTRUSTED_TAG_RE = /<\/?\s*untrusted_external_data[^>]*>/gi;
 
 // Layer 2: Strip hidden text / fake closing tags and wrap untrusted external content.
@@ -17,6 +19,7 @@ function stripHiddenInstructions(rawText) {
     .replace(HTML_COMMENT_RE, " ")
     .replace(SCRIPT_STYLE_RE, " ")
     .replace(HIDDEN_STYLE_RE, " ")
+    .replace(HIDDEN_ATTR_RE, " ")
     .replace(UNTRUSTED_TAG_RE, "[STRIPPED_TAG]")
     .replace(/[ \t]{2,}/g, " ")
     .trim();
@@ -92,8 +95,18 @@ function extractDomain(rawUrl) {
 }
 
 function isVoidxWorkspacePath(command) {
-  const lower = String(command || "").toLowerCase().replaceAll("/", "\\");
-  if (!lower.includes("voidx-temp") && !lower.includes("voidx-imp"))
+  const raw = String(command || "").trim();
+  if (!raw) return false;
+  // Block comments, chaining, redirection, pipes, subexpressions, and traversal
+  if (/[#;&|`$<>]|(?:\.\.[\\/])/.test(raw)) return false;
+  const lower = raw.toLowerCase().replaceAll("/", "\\");
+  const hasWorkspaceDir =
+    /(?:^|[\s"'=])(?:[a-z]:\\[^"'\s]*?\\)?(?:desktop\\)?voidx-(?:temp|imp)(?:\\|$|[\s"'])/.test(
+      lower,
+    );
+  if (!hasWorkspaceDir) return false;
+  // Reject commands that also reference Windows/system/program roots
+  if (/\\(?:windows|system32|program files|users\\[^\\]+\\appdata)\\/.test(lower))
     return false;
   const bad = [
     "format ",

@@ -81,11 +81,11 @@ jobs:
           "unzipped_gb=$totalGB" >> $env:GITHUB_OUTPUT
           "unzipped_bytes=$($total.Sum)" >> $env:GITHUB_OUTPUT
 
-      - name: Create VOID-X-v5.0.0-win-x64.zip
+      - name: Create VOID-X-v5.0.1-win-x64.zip
         id: zip
         shell: pwsh
         run: |
-          $zipName = "VOID-X-v5.0.0-win-x64.zip"
+          $zipName = "VOID-X-v5.0.1-win-x64.zip"
           Set-Location dist
           7z a -tzip -mx=7 "..\$zipName" VOID-X
           Set-Location ..
@@ -98,24 +98,24 @@ jobs:
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: VOID-X-v5.0.0-win-x64
-          path: VOID-X-v5.0.0-win-x64.zip
+          name: VOID-X-v5.0.1-win-x64
+          path: VOID-X-v5.0.1-win-x64.zip
           retention-days: 30
 
-      - name: Publish GitHub Release v5.0.0 (keep all old releases!)
+      - name: Publish GitHub Release v5.0.1 (keep all old releases!)
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "v5.0.0"
-          $zipName = "VOID-X-v5.0.0-win-x64.zip"
+          $tag = "v5.0.1"
+          $zipName = "VOID-X-v5.0.1-win-x64.zip"
           $zipMB = "${{ steps.zip.outputs.zip_mb }}"
           $unzipMB = "${{ steps.sizes.outputs.unzipped_mb }}"
           $unzipGB = "${{ steps.sizes.outputs.unzipped_gb }}"
           $notes = @"
-          > **Attribution / Not Built From Scratch:** VOID-X ``v5.0.0`` is a **direct Electron + JavaScript + C# fork** of [``saadkamal/opensky``](https://github.com/saadkamal/opensky) **v0.9.19** (commit ``84ee4f2``, 28 Dec 2026, MIT License). Copyright (c) Saad Kamal and Opensky contributors; VOID-X modifications under MIT. See ``THIRD_PARTY_NOTICES.md``.
+          > **Attribution / Not Built From Scratch:** VOID-X ``v5.0.1`` is a **direct Electron + JavaScript + C# fork** of [``saadkamal/opensky``](https://github.com/saadkamal/opensky) **v0.9.19** (commit ``84ee4f2``, 28 Dec 2026, MIT License). Copyright (c) Saad Kamal and Opensky contributors; VOID-X modifications under MIT. See ``THIRD_PARTY_NOTICES.md``.
 
-          ## Easy 1-Click Windows ZIP Download (``v5.0.0`` — OpenSky Fork)
+          ## Easy 1-Click Windows ZIP Download (``v5.0.1`` — Bug Fixes & Security Hardening)
 
           **Click ``$zipName`` under ``Assets`` below to download directly!**
 
@@ -124,18 +124,21 @@ jobs:
           | **Download ZIP (``$zipName``)** | **$zipMB MB** |
           | **Unzipped Folder (``VOID-X\``)** | **$unzipMB MB ($unzipGB GB)** |
 
-          ### What's Inside ``v5.0.0``
-          - Base: **Electron + JavaScript (Node 24) + C# Windows UIA helper (``opensky-controls.exe``)** from OpenSky ``84ee4f2``
-          - Official OpenSky auto-update **disabled** (``app/updates.js`` + ``build.publish`` removed)
-          - **Hard-coded 3-Layer Zero-Trust Security** (``app/prompts-defaults.js``, ``app/gatekeeper.js``, ``app/audit.js``) — ``reviewMode: "never"`` cannot bypass mandatory approvals
-          - **Gatekept PowerShell runner** (``app/powershell.js``) with process-tree kill on ``Ctrl+Alt+X`` / Stop
-          - **5-Tier Smart Router** (``app/router.js``) + ``<0.1s`` failover + ``401/403`` skip + ``1s-64s`` backoff + ``max_tokens`` retry
-          - **API STT Failover Pool** (``app/stt-pool.js``) — RAM-only WAV, **no bundled Whisper/llama weights**
-          - **Temp Scratchpad + Imp Vault + Crash Recovery** (``app/memory.js``)
-          - **Playwright Chromium Engine** (``app/browser-engine.js``) with ``launchServer()`` PID tracking, post-task wipe & **immutable 5-tab full browser restart**
-          - Master Prompt limit raised ``3000`` -> **``12000`` chars**
+          ### What Was Fixed in ``v5.0.1``
+          - **STT & Providers ``Body has already been read`` crash fixed** (``app/stt-pool.js``, ``app/router.js``) — reads response text once before JSON parsing (fixes plain-text Whisper & non-JSON error crashes)
+          - **``invalid_key`` stuck bug fixed** (``app/router.js``, ``app/stt-pool.js``) — ``resetInvalidFlag()`` / Test / retry success now clear both ``invalidIds`` and ``provider.status``
+          - **``max_tokens`` multi-step-down (``16384 -> 8192 -> 4096 -> 2048``) & reasoning auto-retry** (``app/router.js``) — parses ``range of`` / ``between``, auto-switches to ``max_completion_tokens``, drops unsupported ``temperature``, uses ``256`` cap for reasoning connection tests
+          - **IPv6 ``[::1]`` localhost detection, ``NaN`` timeout, empty ``model_name`` / ``base_url``, ``""`` temperature, and API key trim fixes** (``app/router.js``, ``app/stt-pool.js``)
+          - **STT default preset constant ``STT_DEFAULT_PRESET = "Groq"``** (``whisper-large-v3-turbo``) & preset-aware empty model fallback
+          - **Windows Bluetooth/USB headset ``AudioContext`` sample-rate fallback** (``app/bar.js``)
+          - **Master Prompt ``3000`` -> ``12000`` char limit fix** (``app/options.js``, ``app/providers.js``) — previously truncated/rejected >3000 chars!
+          - **Auto-update manual ``check()``/``latest()`` hard-block** (``app/updates.js``) — never contacts upstream ``saadkamal/opensky`` Releases
+          - **Gatekeeper ``# voidx-temp`` comment/chaining bypass fixed** + stronger Layer 2 hidden-text strip (``app/gatekeeper.js``)
+          - **Playwright banking/password-manager pause & redirect URL validation** (``app/browser-engine.js``)
+          - **Expanded secret masking** (``xai-``, ``hf_``, ``glpat-``) + error snippet sanitization (``app/audit.js``)
 
           ### All Previous Versions Kept Intact
+          - ``v5.0.0`` (Electron/JS/C# — OpenSky v0.9.19 Fork)
           - ``v4.0.1`` (Python/PySide6 — Providers & Voice STT fix)
           - ``v4.0.0`` (Python/PySide6 — OpenSky-Hybrid)
           - ``v3.3.1`` (Python/PySide6)
@@ -143,7 +146,7 @@ jobs:
           ### Quick Start (Windows 10/11 x64)
           1. Download **``$zipName``** below
           2. Right-click -> **Extract All**
-          3. Open the extracted **``VOID-X\``** folder and run **``VOID-X.exe``** *(unsigned EXE may show a Windows SmartScreen prompt -> More info -> Run anyway)*
+          3. Open the extracted **``VOID-X\``** folder and run **``VOID-X.exe``** *(unsigned EXE may show SmartScreen -> More info -> Run anyway)*
 
           ### Private Access
           - This repository and release are **PRIVATE** — only ``rupakdutta0`` can view or download.
@@ -155,12 +158,12 @@ jobs:
           if (-not $exists) {
             gh release create $tag $zipName `
               --target v5-opensky-fork `
-              --title "VOID-X v5.0.0 (OpenSky v0.9.19 Fork — NOT From Scratch)" `
+              --title "VOID-X v5.0.1 (OpenSky Fork — STT, Providers & Security Fixes)" `
               --notes $notes `
               --latest
           } else {
             gh release edit $tag `
-              --title "VOID-X v5.0.0 (OpenSky v0.9.19 Fork — NOT From Scratch)" `
+              --title "VOID-X v5.0.1 (OpenSky Fork — STT, Providers & Security Fixes)" `
               --notes $notes `
               --latest
             gh release upload $tag $zipName --clobber
