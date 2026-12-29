@@ -1,25 +1,28 @@
-# VOID-X v4.0.0 — OpenSky-Hybrid Windows Desktop AI Agent
+# VOID-X — Windows Desktop AI Agent (`v5.0.0` Latest · OpenSky Fork)
 
 > 🔒 **Private Repository:** Only accessible to you (`rupakdutta0`).
-
-Heavily inspired by and upgraded from the architectural skeleton of [`saadkamal/opensky`](https://github.com/saadkamal/opensky) — translating OpenSky's single-coordinator loop, atomic Epoch cancellation, foreground accessibility fast-path, numbered element overlay, safe workflow templates, and isolated browser mode into a hardened, lightweight **Python + PySide6 + QML** native Windows executable (`VOID-X.exe`).
+>
+> ⚠️ **Attribution (`v5.0.0` — NOT Built From Scratch):**
+> **VOID-X `v5.0.0`** (on branch [`v5-opensky-fork`](https://github.com/rupakdutta0/VOID-X/tree/v5-opensky-fork)) is a **direct Electron + JavaScript + C# fork** of [`saadkamal/opensky`](https://github.com/saadkamal/opensky) **v0.9.19** (commit `84ee4f2`, 28 Dec 2026, MIT License). Copyright (c) 2026 **Saad Kamal and Opensky contributors**; VOID-X modifications are also MIT licensed. See [`THIRD_PARTY_NOTICES.md`](https://github.com/rupakdutta0/VOID-X/blob/v5-opensky-fork/THIRD_PARTY_NOTICES.md).
+> *(Previous versions `v4.0.1`, `v4.0.0`, and `v3.3.1` remain intact on `main` and GitHub Releases as Python + PySide6 + QML builds.)*
 
 ---
 
-## ⬇️ Easy 1-Click Windows ZIP Download
+## ⬇️ Easy 1-Click Windows ZIP Download (All Versions Kept!)
 
 | Option | Direct Download Link | Notes |
 | --- | --- | --- |
-| **GitHub Release — Latest (`v4.0.1`)** | 👉 **[Download `VOID-X-v4.0.1-windows-onedir.zip`](https://github.com/rupakdutta0/VOID-X/releases/tag/v4.0.1)** 👈 | **566.79 MB** ZIP (extracts to **1,358.71 MB / 1.33 GB**) — Windows Providers & Voice STT Fix |
-| **Direct Release Asset (`v4.0.1`)** | 👉 **[Direct ZIP Download (`v4.0.1`)](https://github.com/rupakdutta0/VOID-X/releases/download/v4.0.1/VOID-X-v4.0.1-windows-onedir.zip)** 👈 | Instant 1-click download (`VOID-X.exe` **15.30 MB**, `_internal\` **652.21 MB**, `ms-playwright\` **691.20 MB**) |
-| **Previous Build (`v4.0.0`)** | 👉 **[`VOID-X-v4.0.0-windows-onedir.zip`](https://github.com/rupakdutta0/VOID-X/releases/tag/v4.0.0)** 👈 | **566.77 MB** ZIP (extracts to **1,358.70 MB / 1.33 GB**) |
-| **Previous Build (`v3.3.1`)** | 👉 **[`VOID-X-v3.3.1-windows-onedir.zip`](https://github.com/rupakdutta0/VOID-X/releases/tag/v3.3.1)** 👈 | **739.46 MB** ZIP (extracts to **1,679.10 MB / 1.64 GB**) |
+| **Latest (`v5.0.0` — OpenSky Fork)** | 👉 **[Download `VOID-X-v5.0.0-win-x64.zip`](https://github.com/rupakdutta0/VOID-X/releases/tag/v5.0.0)** 👈 | **465.12 MB** ZIP (extracts to **1,080.00 MB / 1.05 GB**) — Electron + JS + C# direct fork of OpenSky `84ee4f2` (**NOT built from scratch**) |
+| **Direct ZIP (`v5.0.0`)** | 👉 **[Direct ZIP Download (`v5.0.0`)](https://github.com/rupakdutta0/VOID-X/releases/download/v5.0.0/VOID-X-v5.0.0-win-x64.zip)** 👈 | Instant 1-click download (`VOID-X.exe` **239.17 MB**, `ms-playwright\` **691.20 MB**, C# helper `opensky-controls.exe` included, no Whisper/llama weights) |
+| **Previous Build (`v4.0.1` — Python)** | 👉 **[`VOID-X-v4.0.1-windows-onedir.zip`](https://github.com/rupakdutta0/VOID-X/releases/tag/v4.0.1)** 👈 | **566.79 MB** ZIP (extracts to **1,358.71 MB / 1.33 GB**) — Python/PySide6 Providers & Voice STT Fix |
+| **Previous Build (`v4.0.0` — Python)** | 👉 **[`VOID-X-v4.0.0-windows-onedir.zip`](https://github.com/rupakdutta0/VOID-X/releases/tag/v4.0.0)** 👈 | **566.77 MB** ZIP (extracts to **1,358.70 MB / 1.33 GB**) — Python/PySide6 OpenSky-Hybrid |
+| **Previous Build (`v3.3.1` — Python)** | 👉 **[`VOID-X-v3.3.1-windows-onedir.zip`](https://github.com/rupakdutta0/VOID-X/releases/tag/v3.3.1)** 👈 | **739.46 MB** ZIP (extracts to **1,679.10 MB / 1.64 GB**) — Python/PySide6 |
 
-### How to Run on Windows
-1. Download **`VOID-X-v4.0.0-windows-onedir.zip`** from the GitHub links above
+### How to Run on Windows (`v5.0.0`)
+1. Download **`VOID-X-v5.0.0-win-x64.zip`** from the GitHub links above
 2. Right-click → **Extract All**
-3. Open the extracted **`VOID-X\`** folder and double-click **`VOID-X.exe`** *(keep `_internal\`, `ms-playwright\`, and `config.json` together inside the same folder)*
-4. On first launch, open **Settings → VL Pool / STT Pool** and add your provider & API key *(keys are stored securely in Windows Credential Manager via `keyring`, never in plain text)*
+3. Open the extracted **`VOID-X\`** folder and double-click **`VOID-X.exe`** *(unsigned EXE may show SmartScreen → More info → Run anyway)*
+4. Add your AI/STT provider API keys in **Settings** *(stored encrypted via Electron `safeStorage` / Windows DPAPI, never in plain text)*
 
 ---
 
