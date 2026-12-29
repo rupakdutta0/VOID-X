@@ -34,10 +34,12 @@ function validateBrowserUrl(rawUrl) {
 }
 
 function defaultLoadPlaywright() {
-  const bundled = path.join(process.resourcesPath || "", "ms-playwright");
-  if (fs.existsSync(bundled) && !process.env.PLAYWRIGHT_BROWSERS_PATH) {
-    process.env.PLAYWRIGHT_BROWSERS_PATH = bundled;
+  const bundledBrowsers = path.join(process.resourcesPath || "", "ms-playwright");
+  if (fs.existsSync(bundledBrowsers) && !process.env.PLAYWRIGHT_BROWSERS_PATH) {
+    process.env.PLAYWRIGHT_BROWSERS_PATH = bundledBrowsers;
   }
+  const bundledPkg = path.join(process.resourcesPath || "", "node_modules", "playwright");
+  if (fs.existsSync(bundledPkg)) return require(bundledPkg);
   return require("playwright");
 }
 

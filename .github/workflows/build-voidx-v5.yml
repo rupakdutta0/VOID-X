@@ -50,8 +50,11 @@ jobs:
         shell: pwsh
         run: |
           npx electron-builder --dir --win --x64 --publish never
-          if (Test-Path "dist\win-unpacked\ms-playwright") { Remove-Item -Recurse -Force "dist\win-unpacked\ms-playwright" }
-          Copy-Item "build\ms-playwright" "dist\win-unpacked\ms-playwright" -Recurse -Force
+          if (Test-Path "dist\win-unpacked\resources\ms-playwright") { Remove-Item -Recurse -Force "dist\win-unpacked\resources\ms-playwright" }
+          Copy-Item "build\ms-playwright" "dist\win-unpacked\resources\ms-playwright" -Recurse -Force
+          New-Item -ItemType Directory -Force "dist\win-unpacked\resources\node_modules" | Out-Null
+          Copy-Item "node_modules\playwright" "dist\win-unpacked\resources\node_modules\playwright" -Recurse -Force
+          Copy-Item "node_modules\playwright-core" "dist\win-unpacked\resources\node_modules\playwright-core" -Recurse -Force
           if (Test-Path "dist\VOID-X") { Remove-Item -Recurse -Force "dist\VOID-X" }
           Rename-Item "dist\win-unpacked" "VOID-X"
 
@@ -60,7 +63,7 @@ jobs:
         shell: pwsh
         run: |
           $exe = Get-Item "dist\VOID-X\VOID-X.exe"
-          $pw = Get-ChildItem "dist\VOID-X\ms-playwright" -Recurse -File | Measure-Object -Property Length -Sum
+          $pw = Get-ChildItem "dist\VOID-X\resources\ms-playwright" -Recurse -File | Measure-Object -Property Length -Sum
           $total = Get-ChildItem "dist\VOID-X" -Recurse -File | Measure-Object -Property Length -Sum
           $ctrl = Test-Path "dist\VOID-X\resources\controls\opensky-controls.exe"
           $lic = Test-Path "dist\VOID-X\resources\LICENSE"

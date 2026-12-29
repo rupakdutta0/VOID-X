@@ -98,8 +98,14 @@ function verifyResources(root, electronPlatformName, cpu, projectDir) {
         );
     return;
   }
-  // Voice must work on a computer with nothing else installed.
-  const ported = verifyPrograms(root, electronPlatformName, cpu);
+  // VOID-X v5.0 Windows fork intentionally excludes bundled Whisper & llama binaries
+  // (uses API STT pool & custom/cloud/localhost VL router instead).
+  const isVoidXWinFork =
+    electronPlatformName === "win32" &&
+    !existsSync(join(root, "llama", "llama-server.exe"));
+  const ported = isVoidXWinFork
+    ? []
+    : verifyPrograms(root, electronPlatformName, cpu);
   const name = "koffi-" + electronPlatformName + "-" + cpu;
   const binding = join(
     root,
@@ -117,19 +123,31 @@ function verifyResources(root, electronPlatformName, cpu, projectDir) {
         ". Install dependencies on the target platform before packaging.",
     );
   if (electronPlatformName === "win32") {
-    if (cpu === "x64" && ported.length < 2)
-      console.warn(
-        "Local AI will be slow on Windows for ARM. Run npm run servers:arm64 before a release.",
-      );
-    for (const [file, machine] of [
-      [join(root, "..", "Opensky.exe"), cpu],
+    const exeName = existsSync(join(root, "..", "VOID-X.exe"))
+      ? "VOID-X.exe"
+      : "Opensky.exe";
+    const checks = [
+      [join(root, "..", exeName), cpu],
       [binding, cpu],
-      [join(root, "llama", "llama-server.exe"), cpu],
-      ...require("../app/whisper")
-        .programs("win32", cpu)
-        .map((file) => [join(root, "whisper", file), cpu]),
-      ...ported.map((file) => [join(root, file), "arm64"]),
-    ]) {
+    ];
+    if (existsSync(join(root, "controls", "opensky-controls.exe"))) {
+      checks.push([join(root, "controls", "opensky-controls.exe"), "any"]);
+    }
+    if (!isVoidXWinFork) {
+      if (cpu === "x64" && ported.length < 2)
+        console.warn(
+          "Local AI will be slow on Windows for ARM. Run npm run servers:arm64 before a release.",
+        );
+      checks.push(
+        [join(root, "llama", "llama-server.exe"), cpu],
+        ...require("../app/whisper")
+          .programs("win32", cpu)
+          .map((file) => [join(root, "whisper", file), cpu]),
+        ...ported.map((file) => [join(root, file), "arm64"]),
+      );
+    }
+    for (const [file, machine] of checks) {
+      if (machine === "any") continue;
       const fd = openSync(file, "r");
       try {
         const header = Buffer.alloc(4096);
