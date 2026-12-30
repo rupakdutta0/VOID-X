@@ -1,4 +1,4 @@
-// VOID-X v6.0.0 — Atomic Non-Secret Configuration Store (app/voidx-config.js)
+// VOID-X v6.0.2 — Atomic Non-Secret Configuration Store (app/voidx-config.js)
 // Never stores plain-text API keys, passwords, or tokens — only safeStorage reference names.
 
 const fs = require("node:fs");
@@ -23,8 +23,9 @@ function makeId(prefix = "prov") {
 
 function defaultConfig() {
   return {
-    version: "6.0.0",
+    version: "6.0.2",
     selectedTier: "Auto",
+    webSearchEnabled: false,
     vlProviders: [],
     sttProviders: [],
     masterPrompt: "",
@@ -112,6 +113,7 @@ class VoidXConfigStore {
         selectedTier: SELECTOR_TIERS.includes(raw.selectedTier)
           ? raw.selectedTier
           : "Auto",
+        webSearchEnabled: Boolean(raw.webSearchEnabled),
         vlProviders: Array.isArray(raw.vlProviders)
           ? raw.vlProviders.map((p) => normalizeProvider(p, "vl"))
           : [],
@@ -147,7 +149,7 @@ class VoidXConfigStore {
     fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
     const sanitized = {
       ...this.data,
-      version: "6.0.0",
+      version: "6.0.2",
       vlProviders: this.data.vlProviders.map((p) => stripForbiddenSecrets(p)),
       sttProviders: this.data.sttProviders.map((p) => stripForbiddenSecrets(p)),
     };
@@ -155,6 +157,12 @@ class VoidXConfigStore {
     fs.writeFileSync(tmp, JSON.stringify(sanitized, null, 2), "utf8");
     fs.renameSync(tmp, this.filePath);
     return this.data;
+  }
+
+  setWebSearchEnabled(enabled) {
+    this.data.webSearchEnabled = Boolean(enabled);
+    this.save();
+    return this.data.webSearchEnabled;
   }
 
   getActiveMasterPrompt() {

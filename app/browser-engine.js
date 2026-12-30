@@ -226,6 +226,40 @@ class PlaywrightBrowserEngine {
     return { ok: true, url: this.currentUrl, sub_action: kind };
   }
 
+  // RAM-only live page preview JPEG for in-app Live View (zero disk writes).
+  async capturePreview({ quality = 60 } = {}) {
+    if (!this.page) return "";
+    const liveUrl = this.page.url() || this.currentUrl;
+    const title = (await this.page.title?.()) || "";
+    if (isSensitiveWindow(liveUrl) || isSensitiveWindow(title)) return "";
+    if (typeof this.page.screenshot !== "function") return "";
+    try {
+      const buf = await this.page.screenshot({
+        type: "jpeg",
+        quality: Math.max(30, Math.min(85, Number(quality) || 60)),
+        fullPage: false,
+      });
+      return `data:image/jpeg;base64,${Buffer.from(buf).toString("base64")}`;
+    } catch {
+      return "";
+    }
+  }
+
+  // Toggle between invisible background headless mode and visible Live Browser Window.
+  async setVisible(visible) {
+    const nextVisible = Boolean(visible);
+    const nextHeadless = !nextVisible;
+    if (this.headless === nextHeadless && this.visible === nextVisible) {
+      return this.getStatus();
+    }
+    this.headless = nextHeadless;
+    this.visible = nextVisible;
+    if (this.browser) {
+      await this.fullRestart();
+    }
+    return this.getStatus();
+  }
+
   async shutdown() {
     await this._wipeContext();
     if (this.browser) {

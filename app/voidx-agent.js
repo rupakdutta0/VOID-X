@@ -20,6 +20,7 @@ const {
   buildApiCallPayload,
 } = require("./memory");
 const { compileWorkflow } = require("./voidx-workflows");
+const { performWebSearch } = require("./web-search");
 
 function parseActionJson(rawText) {
   const text = String(rawText || "").trim();
@@ -81,6 +82,7 @@ class VoidXAgent {
     browser,
     powershell,
     audit,
+    webSearch = performWebSearch,
     captureScreen = async () => ({ dataUrl: "", controlsSummary: "", windowTitle: "" }),
     desktopAct = async () => ({ ok: true, message: "ok" }),
     showOverlayLabel = () => {},
@@ -97,6 +99,7 @@ class VoidXAgent {
       browser,
       powershell,
       audit,
+      webSearch,
       captureScreen,
       desktopAct,
       showOverlayLabel,
@@ -109,6 +112,7 @@ class VoidXAgent {
     this.running = false;
     this.lastBrowsingDetails = "";
     this.lastBrowsingSource = "";
+    this.currentSources = [];
     this.recentSteps = [];
     this.recentErrors = [];
     this.smartWaitCount = 0;
@@ -121,7 +125,23 @@ class VoidXAgent {
       tempStep: "0/4",
       backoffSec: 0,
       message: "Ready",
+      sources: [],
     };
+  }
+
+  _addSources(items = []) {
+    const seen = new Set(this.currentSources.map((s) => s.url));
+    for (const item of items || []) {
+      const url = String(item?.url || "").trim();
+      if (!url || !/^https?:\/\//i.test(url) || seen.has(url)) continue;
+      seen.add(url);
+      this.currentSources.push({
+        title: String(item.title || url).trim().slice(0, 140),
+        url,
+        snippet: String(item.snippet || "").trim().slice(0, 260),
+      });
+      if (this.currentSources.length >= 8) break;
+    }
   }
 
   _emit(patch = {}) {
@@ -187,8 +207,33 @@ class VoidXAgent {
           timeoutMs: Number(action.timeout_ms) || 120000,
         });
 
+      case "web_search": {
+        const query = String(action.query || action.text || "").trim();
+        if (!query) return { ok: false, status: "error", message: "web_search requires a query." };
+        const res = await this.webSearch(query, {
+          maxResults: Number(action.max_results) || 5,
+          signal,
+        });
+        this.lastBrowsingDetails = res.formattedUntrusted;
+        this.lastBrowsingSource = "web_search";
+        this._addSources(res.results);
+        this._emit({
+          message: `Found ${res.results.length} web result(s)`,
+          sources: [...this.currentSources],
+        });
+        return {
+          ok: true,
+          status: "ok",
+          message: res.formattedUntrusted,
+          untrustedData: res.formattedUntrusted,
+          sources: res.results,
+        };
+      }
+
       case "browser_open": {
         const res = await this.browser.browser_open(action.url || "", { signal });
+        this._addSources([{ title: res.title || res.url, url: res.url }]);
+        this._emit({ sources: [...this.currentSources] });
         return { ok: true, status: "ok", message: `Opened ${res.url} (${res.title})` };
       }
 
@@ -265,14 +310,24 @@ class VoidXAgent {
 
       case "ask_user": {
         const text = String(action.message || action.question || "Need your input");
-        this._emit({ orbState: "speaking", message: text.slice(0, 120), replyText: text });
+        this._emit({
+          orbState: "speaking",
+          message: text.slice(0, 120),
+          replyText: text,
+          sources: [...this.currentSources],
+        });
         const reply = await this.askUser(text);
         return { ok: true, status: "ask_user", message: text, reply };
       }
 
       case "done": {
         const text = String(action.message || "Done");
-        this._emit({ orbState: "speaking", message: text.slice(0, 120), replyText: text });
+        this._emit({
+          orbState: "speaking",
+          message: text.slice(0, 120),
+          replyText: text,
+          sources: [...this.currentSources],
+        });
         return { ok: true, status: "done", message: text };
       }
 
@@ -293,7 +348,11 @@ class VoidXAgent {
   }
 
   // Executes a user command through the VOID-X v6.0.0 loop.
-  async run(command, { maxRounds = 20, reviewMode = "matters", resumeTempName = "" } = {}) {
+  async run(
+    command,
+    { maxRounds = 20, reviewMode = "matters", resumeTempName = "", webSearch } = {},
+  ) {
+    const opts = { webSearch };
     const goal = String(command || "").trim();
     if (!goal) return { ok: false, status: "error", message: "Empty command." };
 
@@ -307,6 +366,7 @@ class VoidXAgent {
     this.smartWaitCount = 0;
     this.lastBrowsingDetails = "";
     this.lastBrowsingSource = "";
+    this.currentSources = [];
 
     // Crash recovery ONLY when user explicitly supplies temp file name.
     let longTask = false;
@@ -325,20 +385,42 @@ class VoidXAgent {
     }
 
     const tempLabel = () => (this.temp?.filePath ? `${this.temp.callCounter}/4` : "off");
+    const useWebSearch = Boolean(opts?.webSearch ?? this.configStore?.data?.webSearchEnabled);
     this._emit({
       orbState: "thinking",
       tier: this.configStore?.data?.selectedTier || "Auto",
       tempStep: tempLabel(),
       backoffSec: 0,
-      message: "Thinking…",
+      message: useWebSearch ? "Searching web…" : "Thinking…",
+      sources: [],
     });
 
     try {
       // Fast local UI bypass (skips VL model call completely for simple local commands!)
       if (shouldSkipModelForLocalUI(goal)) {
         const quick = await this.desktopAct({ action: "uia_click", target: goal, localFastPath: true }, { signal });
-        this._emit({ orbState: "idle", message: quick.message || "Done (local UIA)" });
+        this._emit({ orbState: "idle", message: quick.message || "Done (local UIA)", sources: [] });
         return { ok: quick.ok, status: quick.ok ? "done" : "error", message: quick.message, localFastPath: true };
+      }
+
+      // 1-Click Web Search toggle ON: auto-search before Round 1 (Hermes / Ollama / LM Studio style)
+      // Results are strictly wrapped in <untrusted_external_data> inside Step 4 of the 6-step sequence.
+      if (useWebSearch && typeof this.webSearch === "function") {
+        try {
+          const sr = await this.webSearch(goal, { maxResults: 5, signal });
+          signal.throwIfAborted();
+          this.lastBrowsingDetails = sr.formattedUntrusted;
+          this.lastBrowsingSource = "web_search";
+          this._addSources(sr.results);
+          this._emit({
+            message: `Searched web (${sr.results.length} results)…`,
+            sources: [...this.currentSources],
+          });
+        } catch (searchErr) {
+          if (signal.aborted) throw searchErr;
+          this.audit?.log("WEB_SEARCH_ERROR", { message: String(searchErr?.message || searchErr) });
+          this._emit({ message: "Web search unavailable, continuing…" });
+        }
       }
 
       let round = 0;
@@ -465,8 +547,15 @@ class VoidXAgent {
         backoffSec: 0,
         message: finalMessage.slice(0, 120) || "Done",
         replyText: finalMessage || "Done",
+        sources: [...this.currentSources],
       });
-      return { ok: true, status: "done", message: finalMessage, rounds: round };
+      return {
+        ok: true,
+        status: "done",
+        message: finalMessage,
+        rounds: round,
+        sources: [...this.currentSources],
+      };
     } catch (err) {
       const msg = String(err?.message || err);
       const isAbort = Boolean(signal.aborted);

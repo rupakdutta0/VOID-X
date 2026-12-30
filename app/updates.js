@@ -220,7 +220,7 @@ class Updates {
         await this.confirm(
           this.tr("Updates are disabled in VOID-X"),
           this.tr(
-            "You’re running VOID-X {version}. Official OpenSky auto-update is disabled so upstream releases cannot overwrite this fork.",
+            "You’re running VOID-X {version}. Automatic updates are disabled in this build.",
             { version: this.current },
           ),
         );

@@ -1,7 +1,7 @@
 /* VOID-X v6.0.0 — Siri-Style AI Orb, Status Bar, Tier Pill & 5-Tab Settings */
 
 .voidx-bar {
-  min-width: 460px;
+  min-width: 480px;
 }
 
 /* 4-State Animated Siri-Style AI Orb */
@@ -108,6 +108,10 @@
 }
 .voidx-icon-btn:hover,
 .voidx-gear-btn:hover { background: rgba(255, 255, 255, 0.18); }
+.voidx-icon-btn.active {
+  background: rgba(6, 182, 212, 0.35);
+  box-shadow: 0 0 0 1px rgba(34, 211, 238, 0.85), 0 0 10px rgba(6, 182, 212, 0.55);
+}
 
 /* Keep Stop button permanently crisp and red inside floating bar */
 #stop {
@@ -134,6 +138,11 @@
   border-radius: 4px;
   background: rgba(255, 255, 255, 0.06);
   flex: none;
+}
+.vx-chip.vx-web-on {
+  background: rgba(6, 182, 212, 0.25);
+  color: #67e8f9;
+  font-weight: 600;
 }
 .vx-model {
   overflow: hidden;
@@ -164,6 +173,42 @@
   line-height: 1.45;
   font-size: 12px;
   margin-top: 4px;
+}
+.vx-sources {
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+}
+.vx-source-link {
+  display: inline-block;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(34, 211, 238, 0.45);
+  background: rgba(6, 182, 212, 0.14);
+  color: #67e8f9;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.vx-source-link:hover {
+  background: rgba(6, 182, 212, 0.28);
+}
+.vx-live-preview {
+  display: block;
+  width: 100%;
+  max-height: 220px;
+  object-fit: contain;
+  margin-top: 6px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(0, 0, 0, 0.35);
 }
 .vx-tabs {
   display: flex;

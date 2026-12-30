@@ -19,8 +19,9 @@
   const STT_PRESETS = ["Groq", "Mistral", "OpenAI-compatible", "Localhost Whisper"];
 
   let state = {
-    version: "6.0.1",
+    version: "6.0.2",
     selectedTier: "Auto",
+    webSearchEnabled: false,
     vlProviders: [],
     sttProviders: [],
     masterPrompt: "",
@@ -31,12 +32,12 @@
     factorySttHint: "",
     savedWorkflows: [],
     presets: {},
-    browser: { running: false, tasksSinceRestart: 0, restartLimit: 5, totalRestarts: 0, currentUrl: "" },
+    browser: { running: false, visible: false, tasksSinceRestart: 0, restartLimit: 5, totalRestarts: 0, currentUrl: "" },
     security: { zeroTrustLayers: 3, bankingAutoPause: true, autoUpdateDisabled: true, dpapiReady: false },
     tempFiles: [],
     impNotes: [],
     shortcuts: { wake: "Ctrl+Space", kill: "Ctrl+Alt+X / Esc" },
-    status: { orbState: "idle", tier: "Auto", model: "Ready", tokenLimit: 0, tempStep: "off", backoffSec: 0 },
+    status: { orbState: "idle", tier: "Auto", model: "Ready", tokenLimit: 0, tempStep: "off", backoffSec: 0, sources: [] },
   };
 
   let activeTab = "vl";
@@ -47,12 +48,16 @@
   let backoffTimer = null;
   let backoffRemaining = 0;
   let browserErrMsg = "";
+  let browserPreviewUrl = "";
+  let browserSearchResults = [];
+  let latestSources = [];
   let sttRec = null;
 
   const byId = (id) => document.getElementById(id);
   const orbEl = byId("voidx-orb");
   const tierBtn = byId("voidx-tier-pill");
   const browserBtn = byId("voidx-browser-btn");
+  const liveBtn = byId("voidx-live-btn");
   const settingsBtn = byId("voidx-settings-btn");
   const panelEl = byId("voidx-panel");
   const modalEl = byId("voidx-modal");
@@ -139,20 +144,65 @@
         bEl.hidden = true;
       }
     }
+    if (Array.isArray(st.sources)) {
+      latestSources = st.sources;
+    }
+    syncWebToggle();
     if (st.replyText !== undefined) {
-      showReplyCard(st.replyText);
+      showReplyCard(st.replyText, latestSources);
     }
   }
 
-  function showReplyCard(text) {
+  function syncWebToggle() {
+    const on = Boolean(state.webSearchEnabled);
+    if (browserBtn) {
+      browserBtn.classList.toggle("active", on);
+      browserBtn.setAttribute("aria-pressed", on ? "true" : "false");
+      browserBtn.title = on
+        ? "Web Search: ON (click to turn OFF)"
+        : "Web Search: OFF (click to toggle 1-click Auto Web Search)";
+    }
+    const wEl = byId("vx-st-web");
+    if (wEl) {
+      wEl.textContent = on ? "Web: ON" : "Web: OFF";
+      wEl.classList.toggle("vx-web-on", on);
+    }
+  }
+
+  function openExternalSafe(url) {
+    if (!url || !/^https?:\/\//i.test(url)) return;
+    vx.invoke("voidx:openExternal", url).catch(() => {});
+  }
+
+  function showReplyCard(text, sources = []) {
     if (!replyEl) return;
     const msg = String(text || "").trim();
-    if (!msg) {
+    if (!msg && (!Array.isArray(sources) || !sources.length)) {
       replyEl.hidden = true;
       replyEl.replaceChildren();
       requestResize();
       return;
     }
+    const sourceRow =
+      Array.isArray(sources) && sources.length
+        ? el(
+            "div",
+            { class: "vx-sources" },
+            el("span", { class: "vx-sub", style: "margin:0" }, "Sources:"),
+            ...sources.slice(0, 8).map((s) =>
+              el(
+                "button",
+                {
+                  type: "button",
+                  class: "vx-source-link",
+                  title: s.url || "",
+                  onclick: () => openExternalSafe(s.url),
+                },
+                s.title || s.url,
+              ),
+            ),
+          )
+        : null;
     replyEl.replaceChildren(
       el(
         "div",
@@ -172,6 +222,7 @@
         ),
       ),
       el("div", { class: "vx-reply-text" }, msg),
+      sourceRow,
     );
     replyEl.hidden = false;
     requestResize();
@@ -799,7 +850,7 @@
             panelEl.hidden = true;
             byId("gear")?.click();
           },
-        }, "Open OpenSky Base Settings"),
+        }, "Open Base Settings"),
       ),
     ];
   }
@@ -841,7 +892,7 @@
     const toast = toastMsg ? el("div", { class: `vx-toast ${toastErr ? "err" : ""}` }, toastMsg) : null;
     panelEl.replaceChildren(
       el("div", { class: "vx-head-row" },
-        el("strong", {}, `VOID-X v${state.version || "6.0.0"} Settings`),
+        el("strong", {}, `VOID-X v${state.version || "6.0.2"} Settings`),
         el("button", { type: "button", class: "vx-btn", onclick: closeAllOverlays }, "Close"),
       ),
       bar,
@@ -851,40 +902,148 @@
     requestResize();
   }
 
+  async function refreshBrowserPreview() {
+    try {
+      const dataUrl = await vx.invoke("voidx:browserPreview");
+      browserPreviewUrl = typeof dataUrl === "string" ? dataUrl : "";
+    } catch {
+      browserPreviewUrl = "";
+    }
+  }
+
   function renderBrowserPopover() {
     const br = state.browser || {};
+    const searchIn = el("input", { class: "vx-input", placeholder: "Search the web (DuckDuckGo, no key)…" });
     const urlIn = el("input", { class: "vx-input", placeholder: "https://example.com" });
+    const previewImg = browserPreviewUrl
+      ? el("img", { class: "vx-live-preview", src: browserPreviewUrl, alt: "Live Browser View" })
+      : null;
+    const searchList = browserSearchResults.length
+      ? el(
+          "div",
+          { class: "vx-sources" },
+          el("span", { class: "vx-sub", style: "margin:0" }, "Results:"),
+          ...browserSearchResults.map((r) =>
+            el(
+              "button",
+              {
+                type: "button",
+                class: "vx-source-link",
+                title: r.url || "",
+                onclick: () => openExternalSafe(r.url),
+              },
+              r.title || r.url,
+            ),
+          ),
+        )
+      : null;
+
+    const searchBtn = el("button", {
+      type: "button",
+      class: "vx-btn pri",
+      onclick: async () => {
+        try {
+          browserErrMsg = "";
+          const res = await vx.invoke("voidx:webSearch", searchIn.value, { maxResults: 5 });
+          browserSearchResults = Array.isArray(res?.results) ? res.results : [];
+          renderBrowserPopover();
+        } catch (err) {
+          browserErrMsg = err.message || String(err);
+          renderBrowserPopover();
+        }
+      },
+    }, "Search");
+    searchIn.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        searchBtn.click();
+      }
+    });
+    const openUrlBtn = el("button", {
+      type: "button",
+      class: "vx-btn pri",
+      onclick: async () => {
+        try {
+          browserErrMsg = "";
+          await vx.invoke("voidx:browserOpen", urlIn.value);
+          await refreshState();
+          await refreshBrowserPreview();
+          renderBrowserPopover();
+        } catch (err) {
+          browserErrMsg = err.message || String(err);
+          renderBrowserPopover();
+        }
+      },
+    }, "Open");
+    urlIn.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        openUrlBtn.click();
+      }
+    });
+
     browserPopEl.replaceChildren(
       el("div", { class: "vx-head-row" },
-        el("strong", {}, "Private Playwright Chromium"),
+        el("strong", {}, "Private Browser & Live View"),
         el("button", { type: "button", class: "vx-btn", onclick: () => { browserErrMsg = ""; browserPopEl.hidden = true; requestResize(); } }, "Close"),
       ),
       el("div", { class: "vx-sub" },
-        `Status: ${br.running ? "Running" : "Idle"} · Tasks: ${br.tasksSinceRestart || 0}/${br.restartLimit || 5} · Restarts: ${br.totalRestarts || 0}`,
+        `Status: ${br.running ? "Running" : "Idle"} · Mode: ${br.visible ? "Visible Window" : "Headless"} · Tasks: ${br.tasksSinceRestart || 0}/${br.restartLimit || 5} · Restarts: ${br.totalRestarts || 0}`,
       ),
       el("div", { class: "vx-sub" }, br.currentUrl ? `Current: ${br.currentUrl}` : "Personal Chrome/Edge profile never touched."),
       browserErrMsg ? el("div", { class: "vx-toast err" }, browserErrMsg) : null,
-      el("div", { class: "vx-row", style: "margin-top:6px" },
-        urlIn,
+      el("div", { class: "vx-row", style: "margin-top:6px" }, searchIn, searchBtn),
+      searchList,
+      el("div", { class: "vx-row", style: "margin-top:6px" }, urlIn, openUrlBtn),
+      previewImg,
+      el("div", { class: "vx-row", style: "margin-top:6px;flex-wrap:wrap" },
         el("button", {
           type: "button",
-          class: "vx-btn pri",
+          class: "vx-btn",
+          onclick: async () => {
+            await refreshBrowserPreview();
+            renderBrowserPopover();
+          },
+        }, "Refresh View"),
+        el("button", {
+          type: "button",
+          class: "vx-btn",
           onclick: async () => {
             try {
               browserErrMsg = "";
-              await vx.invoke("voidx:browserOpen", urlIn.value);
+              await vx.invoke("voidx:browserSetVisible", !br.visible);
               await refreshState();
+              await refreshBrowserPreview();
               renderBrowserPopover();
             } catch (err) {
               browserErrMsg = err.message || String(err);
               renderBrowserPopover();
             }
           },
-        }, "Open"),
-      ),
-      el("div", { class: "vx-row", style: "margin-top:6px" },
-        el("button", { type: "button", class: "vx-btn", onclick: async () => { browserErrMsg = ""; await vx.invoke("voidx:browserRestart"); await refreshState(); renderBrowserPopover(); } }, "Restart Process"),
-        el("button", { type: "button", class: "vx-btn bad", onclick: async () => { browserErrMsg = ""; await vx.invoke("voidx:browserClose"); await refreshState(); renderBrowserPopover(); } }, "Wipe & Close"),
+        }, br.visible ? "Hide Window" : "Show Window"),
+        el("button", {
+          type: "button",
+          class: "vx-btn",
+          onclick: async () => {
+            browserErrMsg = "";
+            browserPreviewUrl = "";
+            await vx.invoke("voidx:browserRestart");
+            await refreshState();
+            renderBrowserPopover();
+          },
+        }, "Restart"),
+        el("button", {
+          type: "button",
+          class: "vx-btn bad",
+          onclick: async () => {
+            browserErrMsg = "";
+            browserPreviewUrl = "";
+            browserSearchResults = [];
+            await vx.invoke("voidx:browserClose");
+            await refreshState();
+            renderBrowserPopover();
+          },
+        }, "Wipe & Close"),
       ),
     );
     requestResize();
@@ -1023,14 +1182,31 @@
     });
   }
 
+  // 1-Click Web Search ON/OFF Toggle (🌐) — Hermes / Ollama / LM Studio style
   if (browserBtn) {
     browserBtn.addEventListener("click", async () => {
+      const nextOn = !Boolean(state.webSearchEnabled);
+      try {
+        await vx.invoke("voidx:setWebSearch", nextOn);
+        state.webSearchEnabled = nextOn;
+        syncWebToggle();
+        updateStatusBar({
+          message: nextOn ? "Web Search ON" : "Web Search OFF",
+        });
+      } catch {}
+    });
+  }
+
+  // Private Browser & Live View Popover (🖥)
+  if (liveBtn) {
+    liveBtn.addEventListener("click", async () => {
       panelEl.hidden = true;
       modalEl.hidden = true;
       browserPopEl.hidden = !browserPopEl.hidden;
       if (!browserPopEl.hidden) {
         browserErrMsg = "";
         await refreshState();
+        await refreshBrowserPreview();
         renderBrowserPopover();
       } else {
         requestResize();

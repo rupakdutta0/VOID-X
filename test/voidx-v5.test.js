@@ -47,9 +47,9 @@ const {
 const { Updates } = require("../app/updates");
 
 test("v5.0 branding, license, auto-update disabled & Master Prompt limit", () => {
-  assert.equal(APP_VERSION, "6.0.1");
+  assert.equal(APP_VERSION, "6.0.2");
   assert.ok(MAX_MASTER_PROMPT_CHARS >= 12000);
-  assert.equal(ALLOWED_VOIDX_ACTIONS.length, 18);
+  assert.equal(ALLOWED_VOIDX_ACTIONS.length, 19);
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, "../package.json"), "utf8"));
   assert.equal(pkg.productName, "VOID-X");
   assert.equal(pkg.build.appId, "app.voidx.desktop");

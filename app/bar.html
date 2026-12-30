@@ -4,9 +4,9 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; media-src 'self' blob:; style-src 'self' 'unsafe-inline'"
+      content="default-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'"
     />
-    <title>VOID-X v6.0.1</title>
+    <title>VOID-X v6.0.2</title>
     <link rel="stylesheet" href="tokens.css" />
     <link rel="stylesheet" href="ui.css" />
     <link rel="stylesheet" href="bar.css" />
@@ -41,10 +41,20 @@
           id="voidx-browser-btn"
           type="button"
           class="voidx-icon-btn"
-          title="Private Playwright Chromium Browser Status"
-          aria-label="Private Browser"
+          title="Web Search: OFF (click to toggle 1-click Auto Web Search)"
+          aria-label="Toggle Web Search"
+          aria-pressed="false"
         >
           🌐
+        </button>
+        <button
+          id="voidx-live-btn"
+          type="button"
+          class="voidx-icon-btn"
+          title="Private Browser & Live View"
+          aria-label="Private Browser Live View"
+        >
+          🖥
         </button>
         <input
           id="prompt"
@@ -72,7 +82,7 @@
           id="gear"
           type="button"
           class="rnd"
-          title="OpenSky Base Settings"
+          title="Base Settings"
           aria-label="Base Settings"
           hidden
         ></button>
@@ -100,6 +110,7 @@
       </form>
       <div id="voidx-status-bar" class="voidx-status-bar" aria-live="polite">
         <span id="vx-st-tier" class="vx-chip">Tier: Auto</span>
+        <span id="vx-st-web" class="vx-chip">Web: OFF</span>
         <span id="vx-st-model" class="vx-chip vx-model">Model: Ready</span>
         <span id="vx-st-tokens" class="vx-chip">Cap: —</span>
         <span id="vx-st-step" class="vx-chip">Temp: off</span>

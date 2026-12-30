@@ -789,7 +789,8 @@ const { AuditLogger } = require("./audit");
 const { isSensitiveWindow, evaluateAction } = require("./gatekeeper");
 const { PowerShellRunner } = require("./powershell");
 const { TempScratchpad, ImpVault } = require("./memory");
-const { PlaywrightBrowserEngine } = require("./browser-engine");
+const { PlaywrightBrowserEngine, validateBrowserUrl } = require("./browser-engine");
+const { performWebSearch } = require("./web-search");
 const { SmartRouter, PROVIDER_PRESETS } = require("./router");
 const { STTPool } = require("./stt-pool");
 const { SecretVault } = require("./secret-vault");
@@ -920,6 +921,7 @@ const voidxAgent = new VoidXAgent({
   browser: voidxBrowser,
   powershell: voidxPowerShell,
   audit: voidxAudit,
+  webSearch: performWebSearch,
   captureScreen: async () => {
     try {
       const display = typeof shared === "function" ? shared() : screen.getPrimaryDisplay();
@@ -973,6 +975,7 @@ function voidxFullState() {
   return {
     version: voidxPrompts.APP_VERSION,
     selectedTier: voidxConfig.data.selectedTier,
+    webSearchEnabled: Boolean(voidxConfig.data.webSearchEnabled),
     vlProviders: voidxConfig.data.vlProviders,
     sttProviders: voidxConfig.data.sttProviders,
     masterPrompt: voidxConfig.data.masterPrompt,
@@ -1060,6 +1063,20 @@ function registerVoidXIpc() {
     return voidxBrowser.getStatus();
   });
   ipcMain.handle("voidx:browserOpen", (_, url) => voidxBrowser.browser_open(url));
+  ipcMain.handle("voidx:browserPreview", () => voidxBrowser.capturePreview({ quality: 60 }));
+  ipcMain.handle("voidx:browserSetVisible", (_, visible) =>
+    voidxBrowser.setVisible(Boolean(visible)),
+  );
+  ipcMain.handle("voidx:setWebSearch", (_, enabled) =>
+    voidxConfig.setWebSearchEnabled(Boolean(enabled)),
+  );
+  ipcMain.handle("voidx:webSearch", (_, query, opts = {}) =>
+    performWebSearch(query, { maxResults: Number(opts?.maxResults) || 5 }),
+  );
+  ipcMain.handle("voidx:openExternal", (_, rawUrl) => {
+    const clean = validateBrowserUrl(rawUrl);
+    return shell.openExternal(clean);
+  });
   ipcMain.handle("voidx:workflowSave", (_, wf) => voidxConfig.saveWorkflow(wf));
   ipcMain.handle("voidx:workflowDelete", (_, id) => voidxConfig.deleteWorkflow(id));
   ipcMain.handle("voidx:auditRecent", (_, limit = 20) => {

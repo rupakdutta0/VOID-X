@@ -1,10 +1,10 @@
 {
   "name": "void-x",
   "productName": "VOID-X",
-  "version": "6.0.1",
+  "version": "6.0.2",
   "private": true,
-  "description": "VOID-X v6.0.1 — Windows AI Desktop Agent (forked from saadkamal/opensky v0.9.19, commit 84ee4f2, MIT License)",
-  "author": "Saad Kamal, Opensky contributors, and VOID-X contributors",
+  "description": "VOID-X v6.0.2 — Windows Desktop AI Agent",
+  "author": "VOID-X contributors",
   "main": "app/main.js",
   "scripts": {
     "start": "node scripts/start.js",

@@ -52,18 +52,18 @@ function wantedWidth() {
     (vxReply && !vxReply.hidden)
   )
     return 500;
-  if (!$("sheet").hidden || !$("settings").hidden) return 460;
+  if (!$("sheet").hidden || !$("settings").hidden) return 480;
   // Pointing at the bar shows Settings in the field's room. Growing from the
   // center would move the microphone out from under the pointer.
-  if (mode === "idle" && (!hint || input.value)) return input.value ? 480 : 460;
-  if (mode === "listening" && !said) return 460;
+  if (mode === "idle" && (!hint || input.value)) return input.value ? 500 : 480;
+  if (mode === "listening" && !said) return 480;
   const style = getComputedStyle(input);
   measure.font = style.font || style.fontSize + " sans-serif";
   const extra = { listening: 220, paused: 140 + $("carry").offsetWidth };
   return Math.min(
-    500,
+    520,
     Math.max(
-      460,
+      480,
       Math.ceil(measure.measureText(said || hint).width) + (extra[mode] || 180),
     ),
   );
@@ -656,7 +656,7 @@ document.onkeydown = (e) => {
 };
 const screenCancelled = Error("Cancelled");
 const refused =
-  "Opensky couldn’t see the screen. Check screen capture in Windows Settings.";
+  "VOID-X couldn’t see the screen. Check screen capture in Windows Settings.";
 function capture() {
   if (opening) return opening;
   if (display) return Promise.resolve();
@@ -671,7 +671,7 @@ function capture() {
         throw Error(
           prefs?.platform === "win32" && cause?.name === "NotReadableError"
             ? refused
-            : "Opensky couldn’t see the screen.",
+            : "VOID-X couldn’t see the screen.",
           { cause },
         );
       });
