@@ -6,7 +6,7 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'"
     />
-    <title>VOID-X v6.0.2</title>
+    <title>VOID-X v6.0.3</title>
     <link rel="stylesheet" href="tokens.css" />
     <link rel="stylesheet" href="ui.css" />
     <link rel="stylesheet" href="bar.css" />
@@ -37,6 +37,14 @@
         >
           Auto
         </button>
+        <button
+          id="voidx-think-btn"
+          type="button"
+          class="voidx-icon-btn voidx-think-btn"
+          title="Adjust Thinking Depth (Auto)"
+          aria-label="Adjust Thinking Depth"
+          aria-expanded="false"
+        ></button>
         <button
           id="voidx-browser-btn"
           type="button"
@@ -110,12 +118,14 @@
       </form>
       <div id="voidx-status-bar" class="voidx-status-bar" aria-live="polite">
         <span id="vx-st-tier" class="vx-chip">Tier: Auto</span>
+        <span id="vx-st-think" class="vx-chip vx-think-chip">Think: Auto</span>
         <span id="vx-st-web" class="vx-chip">Web: OFF</span>
         <span id="vx-st-model" class="vx-chip vx-model">Model: Ready</span>
         <span id="vx-st-tokens" class="vx-chip">Cap: —</span>
         <span id="vx-st-step" class="vx-chip">Temp: off</span>
         <span id="vx-st-backoff" class="vx-chip vx-warn" hidden></span>
       </div>
+      <section id="voidx-think-pop" class="voidx-think-pop" hidden></section>
       <section id="voidx-reply" class="voidx-reply" hidden></section>
       <section id="voidx-panel" class="voidx-panel" hidden></section>
       <section id="voidx-modal" class="voidx-modal" hidden></section>

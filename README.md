@@ -1,6 +1,6 @@
-# VOID-X — Windows Desktop AI Agent (`v6.0.2` Latest)
+# VOID-X — Windows Desktop AI Agent (`v6.0.3` Latest)
 
-> ℹ️ Latest **`v6.0.2`** source code lives on the default branch [`v6-opensky-fork`](https://github.com/rupakdutta0/VOID-X/tree/v6-opensky-fork). All previous releases (`v6.0.1`, `v6.0.0`, `v5.0.1`, `v5.0.0`, `v4.0.1`, `v4.0.0`, `v3.3.1`) and legacy `main` branch remain completely intact.
+> ℹ️ Latest **`v6.0.3`** source code lives on the default branch [`v6-opensky-fork`](https://github.com/rupakdutta0/VOID-X/tree/v6-opensky-fork). All previous releases (`v6.0.2`, `v6.0.1`, `v6.0.0`, `v5.0.1`, `v5.0.0`, `v4.0.1`, `v4.0.0`, `v3.3.1`) and legacy `main` branch remain completely intact.
 
 ---
 
@@ -8,8 +8,9 @@
 
 | Option | Direct Download Link | Notes |
 | --- | --- | --- |
-| **Latest (`v6.0.2` — Web Search Toggle, Auto Search, Live View & Fixes)** | 👉 **[Download `VOID-X-v6.0.2-win-x64.zip`](https://github.com/rupakdutta0/VOID-X/releases/tag/v6.0.2)** 👈 | **465.15 MB** ZIP (extracts to **1,080.13 MB / 1.05 GB**) — 1-click `🌐` Web Search toggle, built-in DuckDuckGo `web_search` (no key), `🖥` Live View RAM preview + Show/Hide Window toggle, clickable Sources chips in chat, script/comment strip-order & `uddg` fixes, CSP `img-src data:` fix & clean VOID-X branding (**4× test-verified**) |
-| **Direct ZIP (`v6.0.2`)** | 👉 **[Direct ZIP Download (`v6.0.2`)](https://github.com/rupakdutta0/VOID-X/releases/download/v6.0.2/VOID-X-v6.0.2-win-x64.zip)** 👈 | Instant 1-click download (`VOID-X.exe` **239.17 MB**, `ms-playwright\` **691.20 MB**, C# UIA helper, no Whisper/llama weights) — SHA-256: `0421f9a6d3c51dff6f461ac9bb91e654f2e510a877482a8648603cda365c9880` |
+| **Latest (`v6.0.3` — RikkaHub-Style Thinking Depth Slider & Bulb Icon)** | 👉 **[Download `VOID-X-v6.0.3-win-x64.zip`](https://github.com/rupakdutta0/VOID-X/releases/tag/v6.0.3)** 👈 | **NEW!** RikkaHub-style bulb icon button + **Adjust Thinking Depth** discrete pill slider (`off → auto → low → medium → high → xhigh → max`) with morphing hero badge, keyboard & drag support, `Think:` status chip, atomic config persistence, and automatic `xhigh`/`max → high → omit` fallback on unsupported models |
+| **Direct ZIP (`v6.0.3`)** | 👉 **[Direct ZIP Download (`v6.0.3`)](https://github.com/rupakdutta0/VOID-X/releases/download/v6.0.3/VOID-X-v6.0.3-win-x64.zip)** 👈 | Instant 1-click download *(built automatically by GitHub Actions — `VOID-X.exe`, `ms-playwright\`, C# UIA helper)* |
+| **Previous Build (`v6.0.2` — Web Search Toggle, Auto Search, Live View & Fixes)** | 👉 **[`VOID-X-v6.0.2-win-x64.zip`](https://github.com/rupakdutta0/VOID-X/releases/tag/v6.0.2)** 👈 | **465.15 MB** ZIP (extracts to **1,080.13 MB / 1.05 GB**) — 1-click `🌐` Web Search toggle, built-in DuckDuckGo `web_search` (no key), `🖥` Live View RAM preview + Show/Hide Window toggle, clickable Sources chips in chat, script/comment strip-order & `uddg` fixes, CSP `img-src data:` fix & clean VOID-X branding (kept intact!) |
 | **Previous Build (`v6.0.1` — Bug Fixes & Hardening)** | 👉 **[`VOID-X-v6.0.1-win-x64.zip`](https://github.com/rupakdutta0/VOID-X/releases/tag/v6.0.1)** 👈 | **465.14 MB** ZIP (extracts to **1,080.11 MB / 1.05 GB**) — Fixes `desktopAct` action mapping, double-approval, overlay labels, `520px` BarBounds clip, `ImpVault` path traversal, `smart_wait`, `fetchModels`, Playwright `--headless=new`, RAM-only WAV STT recorder & visible `#voidx-reply` card |
 | **Previous Build (`v6.0.0` — Complete PDF Build)** | 👉 **[`VOID-X-v6.0.0-win-x64.zip`](https://github.com/rupakdutta0/VOID-X/releases/tag/v6.0.0)** 👈 | **465.14 MB** ZIP (extracts to **1,080.10 MB / 1.05 GB**) — Exact 6-step API sequence, full wired UI, DPAPI Secret Vault, Safe Workflows, Banking Auto-Pause |
 | **Previous Build (`v5.0.1` — Bug Fixes & Hardening)** | 👉 **[`VOID-X-v5.0.1-win-x64.zip`](https://github.com/rupakdutta0/VOID-X/releases/tag/v5.0.1)** 👈 | **465.12 MB** ZIP (extracts to **1,080.01 MB / 1.05 GB**) — Electron/JS/C# STT, AI Providers, 12k prompt, updates block, Gatekeeper & Playwright fixes |

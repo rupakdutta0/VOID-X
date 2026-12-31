@@ -6,6 +6,16 @@
   if (!vx) return;
 
   const TIERS = ["Auto", "Fast", "Normal", "Moderate", "Ultra", "Max"];
+  const THINKING_LEVELS = ["off", "auto", "low", "medium", "high", "xhigh", "max"];
+  const THINKING_META = {
+    off: { label: "Off", short: "Off", tone: "off", lobes: 0, amp: 0, rays: false },
+    auto: { label: "Auto", short: "Auto", tone: "mid", lobes: 4, amp: 2.2, rays: false },
+    low: { label: "Low", short: "Low", tone: "mid", lobes: 6, amp: 2.6, rays: true },
+    medium: { label: "Medium", short: "Med", tone: "mid", lobes: 7, amp: 3.1, rays: true },
+    high: { label: "High", short: "High", tone: "high", lobes: 9, amp: 3.6, rays: true },
+    xhigh: { label: "XHigh", short: "XHi", tone: "high", lobes: 12, amp: 4.1, rays: true },
+    max: { label: "Max", short: "Max", tone: "high", lobes: 12, amp: 5.2, rays: true },
+  };
   const VL_PRESETS = [
     "Ollama",
     "LM Studio",
@@ -19,8 +29,9 @@
   const STT_PRESETS = ["Groq", "Mistral", "OpenAI-compatible", "Localhost Whisper"];
 
   let state = {
-    version: "6.0.2",
+    version: "6.0.3",
     selectedTier: "Auto",
+    thinkingDepth: "auto",
     webSearchEnabled: false,
     vlProviders: [],
     sttProviders: [],
@@ -37,7 +48,7 @@
     tempFiles: [],
     impNotes: [],
     shortcuts: { wake: "Ctrl+Space", kill: "Ctrl+Alt+X / Esc" },
-    status: { orbState: "idle", tier: "Auto", model: "Ready", tokenLimit: 0, tempStep: "off", backoffSec: 0, sources: [] },
+    status: { orbState: "idle", tier: "Auto", thinkingDepth: "auto", model: "Ready", tokenLimit: 0, tempStep: "off", backoffSec: 0, sources: [] },
   };
 
   let activeTab = "vl";
@@ -56,6 +67,8 @@
   const byId = (id) => document.getElementById(id);
   const orbEl = byId("voidx-orb");
   const tierBtn = byId("voidx-tier-pill");
+  const thinkBtn = byId("voidx-think-btn");
+  const thinkPopEl = byId("voidx-think-pop");
   const browserBtn = byId("voidx-browser-btn");
   const liveBtn = byId("voidx-live-btn");
   const settingsBtn = byId("voidx-settings-btn");
@@ -148,9 +161,300 @@
       latestSources = st.sources;
     }
     syncWebToggle();
+    if (st.thinkingDepth) {
+      state.thinkingDepth = normalizeDepth(st.thinkingDepth);
+    }
+    syncThinkButton();
     if (st.replyText !== undefined) {
       showReplyCard(st.replyText, latestSources);
     }
+  }
+
+  function normalizeDepth(val) {
+    const clean = String(val ?? "").trim().toLowerCase();
+    return THINKING_LEVELS.includes(clean) ? clean : "auto";
+  }
+
+  function svgEl(tag, attrs = {}, ...children) {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v == null || v === false) continue;
+      node.setAttribute(k, String(v));
+    }
+    for (const child of children.flat()) {
+      if (child) node.appendChild(child);
+    }
+    return node;
+  }
+
+  function makeBulbSvg(level, size = 16) {
+    const depth = normalizeDepth(level);
+    const meta = THINKING_META[depth] || THINKING_META.auto;
+    const nodes = [
+      svgEl("path", {
+        d: "M9 18h6M10 21h4M12 7a4 4 0 0 0-2.5 7.1c.6.5 1 1.2 1 2h3c0-.8.4-1.5 1-2A4 4 0 0 0 12 7Z",
+        fill: "none",
+        stroke: "currentColor",
+        "stroke-width": "1.9",
+        "stroke-linecap": "round",
+        "stroke-linejoin": "round",
+      }),
+    ];
+    if (meta.rays) {
+      const rays = [
+        [12, 2.5, 12, 4.3],
+        [5.2, 5.2, 6.5, 6.5],
+        [18.8, 5.2, 17.5, 6.5],
+        [3.2, 11.5, 5, 11.5],
+        [19, 11.5, 20.8, 11.5],
+      ];
+      for (const [x1, y1, x2, y2] of rays) {
+        nodes.push(
+          svgEl("line", {
+            x1,
+            y1,
+            x2,
+            y2,
+            stroke: "currentColor",
+            "stroke-width": "1.8",
+            "stroke-linecap": "round",
+          }),
+        );
+      }
+    } else if (depth === "auto") {
+      nodes.push(
+        svgEl("circle", { cx: 12, cy: 11, r: 1.25, fill: "currentColor" }),
+      );
+    }
+    return svgEl(
+      "svg",
+      {
+        width: size,
+        height: size,
+        viewBox: "0 0 24 24",
+        "aria-hidden": "true",
+      },
+      ...nodes,
+    );
+  }
+
+  function makeHeroShapeSvg(level) {
+    const depth = normalizeDepth(level);
+    const meta = THINKING_META[depth] || THINKING_META.auto;
+    const cx = 34;
+    const cy = 34;
+    const baseR = 29;
+    let d = "";
+    if (!meta.lobes) {
+      d = `M ${cx} ${cy - baseR} A ${baseR} ${baseR} 0 1 0 ${cx} ${cy + baseR} A ${baseR} ${baseR} 0 1 0 ${cx} ${cy - baseR} Z`;
+    } else {
+      const steps = 120;
+      for (let i = 0; i <= steps; i++) {
+        const theta = (i / steps) * Math.PI * 2 - Math.PI / 2;
+        const r = baseR + meta.amp * Math.cos(meta.lobes * theta);
+        const x = (cx + r * Math.cos(theta)).toFixed(2);
+        const y = (cy + r * Math.sin(theta)).toFixed(2);
+        d += i === 0 ? `M ${x} ${y}` : ` L ${x} ${y}`;
+      }
+      d += " Z";
+    }
+    return svgEl(
+      "svg",
+      {
+        class: "vx-think-hero-shape",
+        viewBox: "0 0 68 68",
+        "aria-hidden": "true",
+      },
+      svgEl("path", { d, fill: "currentColor" }),
+    );
+  }
+
+  function syncThinkButton(previewLevel = null) {
+    const depth = normalizeDepth(previewLevel ?? state.thinkingDepth);
+    const meta = THINKING_META[depth] || THINKING_META.auto;
+    if (thinkBtn) {
+      thinkBtn.replaceChildren(makeBulbSvg(depth, 16));
+      thinkBtn.classList.toggle("active", depth !== "off");
+      thinkBtn.classList.toggle("high", meta.tone === "high");
+      thinkBtn.title = `Adjust Thinking Depth (${meta.label})`;
+      thinkBtn.setAttribute("aria-expanded", thinkPopEl && !thinkPopEl.hidden ? "true" : "false");
+    }
+    const chip = byId("vx-st-think");
+    if (chip) {
+      chip.textContent = `Think: ${meta.label}`;
+      chip.classList.toggle("vx-think-on", depth !== "off");
+    }
+  }
+
+  async function commitThinkingDepth(level) {
+    const clean = normalizeDepth(level);
+    state.thinkingDepth = clean;
+    syncThinkButton(clean);
+    try {
+      await vx.invoke("voidx:setThinkingDepth", clean);
+      updateStatusBar({
+        thinkingDepth: clean,
+        message: `Thinking Depth: ${THINKING_META[clean].label}`,
+      });
+    } catch {}
+  }
+
+  function renderThinkPopover(previewOverride = null) {
+    if (!thinkPopEl) return;
+    const current = normalizeDepth(previewOverride ?? state.thinkingDepth);
+    const meta = THINKING_META[current] || THINKING_META.auto;
+    const idx = Math.max(0, THINKING_LEVELS.indexOf(current));
+    const maxIdx = THINKING_LEVELS.length - 1;
+    const pct = (idx / maxIdx) * 100;
+
+    const valueEl = el("div", { class: "vx-think-value" }, meta.label);
+    const heroEl = el(
+      "div",
+      { class: "vx-think-hero", "data-tone": meta.tone },
+      makeHeroShapeSvg(current),
+      el("div", { class: "vx-think-hero-icon" }, makeBulbSvg(current, 26)),
+    );
+    const fillEl = el("div", { class: "vx-think-fill", style: `width:${pct}%` });
+    const dotEls = THINKING_LEVELS.map((_, i) =>
+      el("span", { class: i <= idx ? "vx-think-dot" : "vx-think-dot inactive" }),
+    );
+    const thumbEl = el("div", { class: "vx-think-thumb", style: `left:${pct}%` });
+    const labelBtns = THINKING_LEVELS.map((lvl) =>
+      el(
+        "button",
+        {
+          type: "button",
+          class: lvl === current ? "active" : "",
+          onclick: () => {
+            commitThinkingDepth(lvl);
+            renderThinkPopover(lvl);
+          },
+        },
+        THINKING_META[lvl].short,
+      ),
+    );
+
+    const sliderEl = el(
+      "div",
+      {
+        class: "vx-think-slider",
+        role: "slider",
+        tabindex: "0",
+        "aria-label": "Adjust Thinking Depth",
+        "aria-valuemin": "0",
+        "aria-valuemax": String(maxIdx),
+        "aria-valuenow": String(idx),
+        "aria-valuetext": meta.label,
+      },
+      el("div", { class: "vx-think-track" }, fillEl, el("div", { class: "vx-think-dots" }, ...dotEls)),
+      thumbEl,
+    );
+
+    const applyPreview = (newIdx) => {
+      const clamped = Math.max(0, Math.min(maxIdx, newIdx));
+      const lvl = THINKING_LEVELS[clamped];
+      const m = THINKING_META[lvl];
+      const p = (clamped / maxIdx) * 100;
+      valueEl.textContent = m.label;
+      heroEl.dataset.tone = m.tone;
+      heroEl.replaceChildren(
+        makeHeroShapeSvg(lvl),
+        el("div", { class: "vx-think-hero-icon" }, makeBulbSvg(lvl, 26)),
+      );
+      fillEl.style.width = `${p}%`;
+      thumbEl.style.left = `${p}%`;
+      dotEls.forEach((d, i) => {
+        d.className = i <= clamped ? "vx-think-dot" : "vx-think-dot inactive";
+      });
+      labelBtns.forEach((b, i) => {
+        b.className = i === clamped ? "active" : "";
+      });
+      sliderEl.setAttribute("aria-valuenow", String(clamped));
+      sliderEl.setAttribute("aria-valuetext", m.label);
+      syncThinkButton(lvl);
+      return lvl;
+    };
+
+    const indexFromClientX = (clientX) => {
+      const rect = sliderEl.getBoundingClientRect();
+      if (!rect.width) return idx;
+      const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      return Math.round(ratio * maxIdx);
+    };
+
+    let dragging = false;
+    let lastPreviewIdx = idx;
+    sliderEl.addEventListener("pointerdown", (ev) => {
+      ev.preventDefault();
+      dragging = true;
+      sliderEl.classList.add("dragging");
+      sliderEl.setPointerCapture?.(ev.pointerId);
+      lastPreviewIdx = indexFromClientX(ev.clientX);
+      applyPreview(lastPreviewIdx);
+    });
+    sliderEl.addEventListener("pointermove", (ev) => {
+      if (!dragging) return;
+      const nextIdx = indexFromClientX(ev.clientX);
+      if (nextIdx !== lastPreviewIdx) {
+        lastPreviewIdx = nextIdx;
+        applyPreview(nextIdx);
+      }
+    });
+    const finishDrag = (ev) => {
+      if (!dragging) return;
+      dragging = false;
+      sliderEl.classList.remove("dragging");
+      const finalIdx = indexFromClientX(ev.clientX);
+      const finalLevel = applyPreview(finalIdx);
+      commitThinkingDepth(finalLevel);
+    };
+    sliderEl.addEventListener("pointerup", finishDrag);
+    sliderEl.addEventListener("pointercancel", () => {
+      dragging = false;
+      sliderEl.classList.remove("dragging");
+      applyPreview(Math.max(0, THINKING_LEVELS.indexOf(normalizeDepth(state.thinkingDepth))));
+    });
+    sliderEl.addEventListener("keydown", (ev) => {
+      const curIdx = Math.max(0, THINKING_LEVELS.indexOf(normalizeDepth(state.thinkingDepth)));
+      let next = curIdx;
+      if (ev.key === "ArrowRight" || ev.key === "ArrowUp") next = Math.min(maxIdx, curIdx + 1);
+      else if (ev.key === "ArrowLeft" || ev.key === "ArrowDown") next = Math.max(0, curIdx - 1);
+      else if (ev.key === "Home") next = 0;
+      else if (ev.key === "End") next = maxIdx;
+      else if (ev.key === "Escape") {
+        thinkPopEl.hidden = true;
+        syncThinkButton();
+        requestResize();
+        return;
+      } else {
+        return;
+      }
+      ev.preventDefault();
+      const nextLvl = applyPreview(next);
+      commitThinkingDepth(nextLvl);
+    });
+
+    thinkPopEl.replaceChildren(
+      el(
+        "div",
+        { class: "vx-think-header" },
+        el(
+          "div",
+          { class: "vx-think-copy" },
+          el("div", { class: "vx-think-title" }, "Adjust Thinking Depth"),
+          valueEl,
+          el(
+            "div",
+            { class: "vx-think-hint" },
+            "Not all models support depth adjustment. Refer to the model and provider documentation.",
+          ),
+        ),
+        heroEl,
+      ),
+      sliderEl,
+      el("div", { class: "vx-think-labels" }, ...labelBtns),
+    );
+    requestResize();
   }
 
   function syncWebToggle() {
@@ -1182,6 +1486,23 @@
     });
   }
 
+  // RikkaHub-style Adjust Thinking Depth bulb button & discrete slider
+  if (thinkBtn && thinkPopEl) {
+    thinkBtn.addEventListener("click", async () => {
+      if (panelEl) panelEl.hidden = true;
+      if (modalEl) modalEl.hidden = true;
+      if (browserPopEl) browserPopEl.hidden = true;
+      thinkPopEl.hidden = !thinkPopEl.hidden;
+      syncThinkButton();
+      if (!thinkPopEl.hidden) {
+        await refreshState();
+        renderThinkPopover();
+      } else {
+        requestResize();
+      }
+    });
+  }
+
   // 1-Click Web Search ON/OFF Toggle (🌐) — Hermes / Ollama / LM Studio style
   if (browserBtn) {
     browserBtn.addEventListener("click", async () => {
@@ -1202,6 +1523,10 @@
     liveBtn.addEventListener("click", async () => {
       panelEl.hidden = true;
       modalEl.hidden = true;
+      if (thinkPopEl) {
+        thinkPopEl.hidden = true;
+        syncThinkButton();
+      }
       browserPopEl.hidden = !browserPopEl.hidden;
       if (!browserPopEl.hidden) {
         browserErrMsg = "";
@@ -1218,6 +1543,10 @@
     settingsBtn.addEventListener("click", async () => {
       browserPopEl.hidden = true;
       modalEl.hidden = true;
+      if (thinkPopEl) {
+        thinkPopEl.hidden = true;
+        syncThinkButton();
+      }
       const openSettings = byId("settings");
       if (openSettings && !openSettings.hidden) {
         byId("gear")?.click();

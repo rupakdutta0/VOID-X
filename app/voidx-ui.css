@@ -336,3 +336,193 @@
   background: rgba(239, 68, 68, 0.2);
   color: #fca5a5;
 }
+
+/* RikkaHub-style Bulb Button & Adjust Thinking Depth Slider */
+.voidx-think-btn svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+.voidx-think-btn.active {
+  color: #00e676;
+  background: rgba(0, 230, 118, 0.18);
+  box-shadow: 0 0 0 1px rgba(0, 230, 118, 0.65), 0 0 10px rgba(0, 230, 118, 0.35);
+}
+.voidx-think-btn.high {
+  color: #00e676;
+  background: rgba(0, 230, 118, 0.26);
+  box-shadow: 0 0 0 1px rgba(0, 230, 118, 0.9), 0 0 12px rgba(0, 230, 118, 0.5);
+}
+.vx-chip.vx-think-on {
+  background: rgba(0, 230, 118, 0.18);
+  color: #00e676;
+  font-weight: 600;
+}
+.voidx-think-pop {
+  padding: 14px 16px 16px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(18, 22, 19, 0.96);
+  border-radius: 0 0 14px 14px;
+}
+.vx-think-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+.vx-think-copy {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.vx-think-title {
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0.85;
+  margin-bottom: 2px;
+}
+.vx-think-value {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  color: #ffffff;
+  margin-bottom: 4px;
+}
+.vx-think-hint {
+  font-size: 11px;
+  line-height: 1.38;
+  opacity: 0.72;
+}
+.vx-think-hero {
+  position: relative;
+  width: 68px;
+  height: 68px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.18s ease;
+}
+.vx-think-hero-shape {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.vx-think-hero-icon {
+  position: relative;
+  z-index: 1;
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.vx-think-hero[data-tone="off"] .vx-think-hero-shape {
+  color: rgba(255, 255, 255, 0.16);
+}
+.vx-think-hero[data-tone="off"] .vx-think-hero-icon {
+  color: rgba(255, 255, 255, 0.72);
+}
+.vx-think-hero[data-tone="mid"] .vx-think-hero-shape {
+  color: rgba(0, 230, 118, 0.34);
+}
+.vx-think-hero[data-tone="mid"] .vx-think-hero-icon {
+  color: #69f0ae;
+}
+.vx-think-hero[data-tone="high"] .vx-think-hero-shape {
+  color: #00e676;
+}
+.vx-think-hero[data-tone="high"] .vx-think-hero-icon {
+  color: #062814;
+}
+.vx-think-slider {
+  position: relative;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  user-select: none;
+  touch-action: none;
+  outline: none;
+  padding: 0 2px;
+}
+.vx-think-slider:focus-visible {
+  box-shadow: 0 0 0 2px #00e676;
+  border-radius: 14px;
+}
+.vx-think-track {
+  position: relative;
+  width: 100%;
+  height: 40px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+.vx-think-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: 12px;
+  background: #00e676;
+  transition: width 0.08s linear;
+}
+.vx-think-dots {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 18px;
+  pointer-events: none;
+}
+.vx-think-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: rgba(6, 40, 20, 0.72);
+}
+.vx-think-dot.inactive {
+  background: rgba(255, 255, 255, 0.55);
+}
+.vx-think-thumb {
+  position: absolute;
+  top: -4px;
+  width: 4px;
+  height: 48px;
+  border-radius: 999px;
+  background: #00e676;
+  box-shadow: 0 0 0 2px rgba(18, 22, 19, 0.95);
+  transform: translateX(-50%);
+  pointer-events: none;
+  transition: left 0.08s linear;
+}
+.vx-think-slider.dragging .vx-think-fill,
+.vx-think-slider.dragging .vx-think-thumb {
+  transition: none;
+}
+.vx-think-labels {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 8px;
+  padding: 0 6px;
+  font-size: 10px;
+  opacity: 0.65;
+}
+.vx-think-labels button {
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  padding: 2px 3px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.vx-think-labels button.active {
+  color: #00e676;
+  font-weight: 700;
+  opacity: 1;
+}
+

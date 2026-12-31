@@ -10,6 +10,8 @@ const {
 } = require("./prompts-defaults");
 const {
   SELECTOR_TIERS,
+  THINKING_LEVELS,
+  normalizeThinkingDepth,
   PROVIDER_PRESETS,
   normalizeBaseUrl,
   detectMaxOutputTokens,
@@ -23,8 +25,9 @@ function makeId(prefix = "prov") {
 
 function defaultConfig() {
   return {
-    version: "6.0.2",
+    version: "6.0.3",
     selectedTier: "Auto",
+    thinkingDepth: "auto",
     webSearchEnabled: false,
     vlProviders: [],
     sttProviders: [],
@@ -113,6 +116,7 @@ class VoidXConfigStore {
         selectedTier: SELECTOR_TIERS.includes(raw.selectedTier)
           ? raw.selectedTier
           : "Auto",
+        thinkingDepth: normalizeThinkingDepth(raw.thinkingDepth),
         webSearchEnabled: Boolean(raw.webSearchEnabled),
         vlProviders: Array.isArray(raw.vlProviders)
           ? raw.vlProviders.map((p) => normalizeProvider(p, "vl"))
@@ -149,7 +153,8 @@ class VoidXConfigStore {
     fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
     const sanitized = {
       ...this.data,
-      version: "6.0.2",
+      version: "6.0.3",
+      thinkingDepth: normalizeThinkingDepth(this.data.thinkingDepth),
       vlProviders: this.data.vlProviders.map((p) => stripForbiddenSecrets(p)),
       sttProviders: this.data.sttProviders.map((p) => stripForbiddenSecrets(p)),
     };
@@ -163,6 +168,18 @@ class VoidXConfigStore {
     this.data.webSearchEnabled = Boolean(enabled);
     this.save();
     return this.data.webSearchEnabled;
+  }
+
+  setThinkingDepth(depth) {
+    const clean = String(depth ?? "")
+      .trim()
+      .toLowerCase();
+    if (!THINKING_LEVELS.includes(clean)) {
+      throw Error(`Invalid thinking depth '${depth}'.`);
+    }
+    this.data.thinkingDepth = clean;
+    this.save();
+    return clean;
   }
 
   getActiveMasterPrompt() {

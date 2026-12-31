@@ -1,0 +1,183 @@
+name: Build VOID-X v6.0.3 Windows ZIP
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ v6-opensky-fork ]
+
+permissions:
+  contents: write
+
+jobs:
+  build-voidx-v603:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout v6-opensky-fork (v6.0.3)
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install dependencies (npm ci + playwright)
+        shell: pwsh
+        run: |
+          npm ci --ignore-scripts
+          npm install --no-save playwright
+
+      - name: Build C# Windows UIA helper (NO bundled Whisper/llama weights)
+        shell: pwsh
+        run: node scripts/windows-helper.js
+
+      - name: Install Playwright Chromium & drop duplicate headless_shell
+        shell: pwsh
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}\build\ms-playwright
+        run: |
+          npx playwright install chromium
+          Get-ChildItem "build\ms-playwright" -Directory -Filter "chromium_headless_shell*" -ErrorAction SilentlyContinue | ForEach-Object {
+            Write-Host "Removing duplicate binary folder: $($_.Name)"
+            Remove-Item -Recurse -Force $_.FullName
+          }
+
+      - name: Run 4 full VOID-X v6.0.3 test passes
+        shell: pwsh
+        run: |
+          for ($i = 1; $i -le 4; $i++) {
+            Write-Host "=== Windows Test Pass $i/4 ==="
+            node --test test/voidx-v5.test.js test/voidx-v6.test.js test/bar-bounds.test.js test/thinking-depth.test.js
+            if ($LASTEXITCODE -ne 0) { throw "Test pass $i failed" }
+          }
+
+      - name: Package VOID-X.exe unpacked folder (electron-builder --dir)
+        shell: pwsh
+        run: |
+          npx electron-builder --dir --win --x64 --publish never
+          if (Test-Path "dist\win-unpacked\resources\ms-playwright") { Remove-Item -Recurse -Force "dist\win-unpacked\resources\ms-playwright" }
+          Copy-Item "build\ms-playwright" "dist\win-unpacked\resources\ms-playwright" -Recurse -Force
+          New-Item -ItemType Directory -Force "dist\win-unpacked\resources\node_modules" | Out-Null
+          Copy-Item "node_modules\playwright" "dist\win-unpacked\resources\node_modules\playwright" -Recurse -Force
+          Copy-Item "node_modules\playwright-core" "dist\win-unpacked\resources\node_modules\playwright-core" -Recurse -Force
+          if (Test-Path "dist\VOID-X") { Remove-Item -Recurse -Force "dist\VOID-X" }
+          Rename-Item "dist\win-unpacked" "VOID-X"
+
+      - name: Verify unpacked VOID-X folder and measure exact sizes
+        id: sizes
+        shell: pwsh
+        run: |
+          $exe = Get-Item "dist\VOID-X\VOID-X.exe"
+          $pw = Get-ChildItem "dist\VOID-X\resources\ms-playwright" -Recurse -File | Measure-Object -Property Length -Sum
+          $total = Get-ChildItem "dist\VOID-X" -Recurse -File | Measure-Object -Property Length -Sum
+          $ctrl = Test-Path "dist\VOID-X\resources\controls\opensky-controls.exe"
+          $lic = Test-Path "dist\VOID-X\resources\LICENSE"
+          $notices = Test-Path "dist\VOID-X\resources\THIRD_PARTY_NOTICES.md"
+
+          $exeMB = [math]::Round($exe.Length / 1MB, 2)
+          $pwMB = [math]::Round($pw.Sum / 1MB, 2)
+          $totalMB = [math]::Round($total.Sum / 1MB, 2)
+          $totalGB = [math]::Round($total.Sum / 1GB, 2)
+          Write-Host ("VOID-X.exe size: {0:N2} MB" -f $exeMB)
+          Write-Host ("ms-playwright\ size: {0:N2} MB" -f $pwMB)
+          Write-Host ("C# UIA helper present: $ctrl | LICENSE: $lic | THIRD_PARTY_NOTICES: $notices")
+          Write-Host ("Total UNZIPPED VOID-X\ size: {0:N2} MB ({1:N2} GB, {2} bytes)" -f $totalMB, $totalGB, $total.Sum)
+
+          if (-not $ctrl) { throw "Missing opensky-controls.exe" }
+          if (-not $lic) { throw "Missing LICENSE" }
+          if (-not $notices) { throw "Missing THIRD_PARTY_NOTICES.md" }
+          "exe_mb=$exeMB" >> $env:GITHUB_OUTPUT
+          "pw_mb=$pwMB" >> $env:GITHUB_OUTPUT
+          "unzipped_mb=$totalMB" >> $env:GITHUB_OUTPUT
+          "unzipped_gb=$totalGB" >> $env:GITHUB_OUTPUT
+          "unzipped_bytes=$($total.Sum)" >> $env:GITHUB_OUTPUT
+
+      - name: Create VOID-X-v6.0.3-win-x64.zip
+        id: zip
+        shell: pwsh
+        run: |
+          $zipName = "VOID-X-v6.0.3-win-x64.zip"
+          Set-Location dist
+          7z a -tzip -mx=7 "..\$zipName" VOID-X
+          Set-Location ..
+          $zip = Get-Item $zipName
+          $zipMB = [math]::Round($zip.Length / 1MB, 2)
+          Write-Host ("ZIP size ($zipName): {0:N2} MB ({1} bytes)" -f $zipMB, $zip.Length)
+          7z t $zipName
+          if ($LASTEXITCODE -ne 0) { throw "ZIP integrity test failed" }
+          "zip_mb=$zipMB" >> $env:GITHUB_OUTPUT
+          "zip_bytes=$($zip.Length)" >> $env:GITHUB_OUTPUT
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VOID-X-v6.0.3-win-x64
+          path: VOID-X-v6.0.3-win-x64.zip
+          retention-days: 30
+
+      - name: Publish GitHub Release v6.0.3 (keep all old releases!)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v6.0.3"
+          $zipName = "VOID-X-v6.0.3-win-x64.zip"
+          $zipMB = "${{ steps.zip.outputs.zip_mb }}"
+          $unzipMB = "${{ steps.sizes.outputs.unzipped_mb }}"
+          $unzipGB = "${{ steps.sizes.outputs.unzipped_gb }}"
+          $exeMB = "${{ steps.sizes.outputs.exe_mb }}"
+          $pwMB = "${{ steps.sizes.outputs.pw_mb }}"
+          $notes = @"
+          ## Easy 1-Click Windows ZIP Download (``v6.0.3`` — Web Search Toggle, Auto Search, Live View & Bug Fixes)
+
+          **Click ``$zipName`` under ``Assets`` below to download directly!**
+
+          | Metric | Exact Size |
+          | --- | --- |
+          | **Download ZIP (``$zipName``)** | **$zipMB MB** |
+          | **Unzipped Folder (``VOID-X\``)** | **$unzipMB MB ($unzipGB GB)** |
+          | **``VOID-X.exe``** | **$exeMB MB** |
+          | **Packaged ``ms-playwright\`` (Chromium)** | **$pwMB MB** |
+
+          ### What's New in ``v6.0.3``
+          - **1-Click Web Search ON/OFF Toggle (``🌐`` button)** — glows cyan when ON, persists across restarts (``voidx:setWebSearch``), and shows live ``Web: ON/OFF`` status chip
+          - **Built-in Auto Search (``web_search``)** (``app/web-search.js``) — zero API key required (DuckDuckGo HTML/Lite, RAM-only, strict URL validation, ad filter); automatically searches before Round 1 when toggle is ON and packs results strictly inside ``<untrusted_external_data>`` in Step 4 of the 6-step sequence
+          - **Full Page Interaction preserved** — ``browser_open``, ``browser_read``, and ``browser_act`` (click, fill, scroll, press) continue to work with private Chromium
+          - **Live View + Clickable Sources in Chat** — new ``🖥`` **Private Browser & Live View** popover shows a RAM-only JPEG live page preview (``voidx:browserPreview``), **Show/Hide Browser Window** toggle (``voidx:browserSetVisible``), manual Search box, and URL Open box with ``Enter`` key support; **#voidx-reply** now displays clickable **Sources** chips that open safely externally via validated ``http/https`` ``voidx:openExternal``
+          - **Privacy / Security unchanged (#5)** — auto-wipe after every task, immutable 5-task full process restart, 3-layer Zero-Trust Gatekeeper, banking/password auto-pause (also hides Live View preview on banking pages!), DPAPI vault, and masked audit logs
+          - **Cleaner VOID-X branding** — removed prominent upstream labels from UI titles, dialogs, status buttons, and ``package.json`` (minimal MIT copyright notice kept in ``LICENSE`` & ``THIRD_PARTY_NOTICES.md``)
+
+          ### Bugs Caught & Fixed in ``v6.0.3``
+          - **HTML/script prompt-injection strip order bug fixed** (``app/web-search.js`` ``cleanSnippetText``) — now strips ``<script>``/``<style>``/comments/hidden blocks *before* removing generic tags so inner payloads like ``alert(1)`` never leak into snippets
+          - **DuckDuckGo ``uddg`` double-decode bug fixed** (``app/web-search.js``) — prevents ``URIError`` on URLs containing legitimate percent-encoded query chars
+          - **CSP ``img-src 'self' data:;`` added** (``app/bar.html``) so RAM-only JPEG Live View preview images render instead of being blocked by CSP
+          - **Sources emission fixed** on ``ask_user`` / ``done`` / final reply & bar width bumped to ``480px`` min / ``520px`` max for the extra ``🖥`` button
+
+          ### All Previous Versions Kept Intact (Nothing Deleted!)
+          - ``v6.0.1`` · ``v6.0.0`` · ``v5.0.1`` · ``v5.0.0`` · ``v4.0.1`` · ``v4.0.0`` · ``v3.3.1``
+
+          ### Quick Start (Windows 10/11 x64)
+          1. Download **``$zipName``** under **Assets** below
+          2. Right-click -> **Extract All**
+          3. Open extracted **``VOID-X\``** folder and double-click **``VOID-X.exe``** *(unsigned EXE may show SmartScreen -> More info -> Run anyway)*
+          4. Click ``🌐`` to toggle Auto Web Search ON/OFF, or ``🖥`` for Live Browser View. Click ``⚙`` -> Tab **1. VL Providers** to add your AI key *(STT Tab 2 is 100% optional for typed chat)*
+
+          <sub>MIT License — see ``LICENSE`` / ``THIRD_PARTY_NOTICES.md``.</sub>
+          "@
+          $notes = ($notes -split "`n" | ForEach-Object { $_.TrimStart() }) -join "`n"
+          $exists = $false
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) { $exists = $true }
+          if (-not $exists) {
+            gh release create $tag $zipName `
+              --target v6-opensky-fork `
+              --title "VOID-X v6.0.3 (Web Search Toggle, Auto Search, Live View & Fixes)" `
+              --notes $notes `
+              --latest
+          } else {
+            gh release edit $tag `
+              --title "VOID-X v6.0.3 (Web Search Toggle, Auto Search, Live View & Fixes)" `
+              --notes $notes `
+              --latest
+            gh release upload $tag $zipName --clobber
+          }

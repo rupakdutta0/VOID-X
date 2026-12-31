@@ -2,8 +2,6 @@ name: Build VOID-X v6.0.2 Windows ZIP
 
 on:
   workflow_dispatch:
-  push:
-    branches: [ v6-opensky-fork ]
 
 permissions:
   contents: write

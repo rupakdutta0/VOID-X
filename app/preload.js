@@ -44,6 +44,7 @@ const VOIDX_EVENTS = ["voidx:status", "voidx:approval"];
 const VOIDX_CALLS = [
   "voidx:state",
   "voidx:setTier",
+  "voidx:setThinkingDepth",
   "voidx:run",
   "voidx:stop",
   "voidx:providerSave",

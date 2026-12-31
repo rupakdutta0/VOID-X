@@ -5,9 +5,25 @@ const { setTimeout: delay } = require("node:timers/promises");
 
 const TIERS = Object.freeze(["Fast", "Normal", "Moderate", "Ultra", "Max"]);
 const SELECTOR_TIERS = Object.freeze(["Auto", ...TIERS]);
+const THINKING_LEVELS = Object.freeze([
+  "off",
+  "auto",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+]);
 const RETRY_DELAYS = Object.freeze([1, 2, 4, 8, 16, 31, 64]);
 const MIN_OUTPUT_TOKENS = 16384;
 const MAX_OUTPUT_TOKENS = 1048576;
+
+function normalizeThinkingDepth(value) {
+  const clean = String(value ?? "")
+    .trim()
+    .toLowerCase();
+  return THINKING_LEVELS.includes(clean) ? clean : "auto";
+}
 
 const PROVIDER_PRESETS = Object.freeze({
   Ollama: {
@@ -248,6 +264,14 @@ function shouldDropTemperature(errorText) {
   return /temperature/i.test(text) && /unsupported|not supported|only the default|does not support/i.test(text);
 }
 
+function shouldDropReasoning(errorText) {
+  const text = String(errorText || "");
+  return (
+    /(reasoning_effort|reasoning|thinking)/i.test(text) &&
+    /(unsupported|not supported|unknown|unrecognized|invalid|extra|does not support)/i.test(text)
+  );
+}
+
 async function defaultOpenAICaller(
   provider,
   apiKey,
@@ -272,6 +296,9 @@ async function defaultOpenAICaller(
   const useCompletionTokens =
     options.useCompletionTokens ?? isReasoningModel(model);
   const omitTemperature = options.omitTemperature ?? useCompletionTokens;
+  const depth = options.omitReasoning
+    ? "auto"
+    : normalizeThinkingDepth(options.thinkingDepth);
 
   const body = { model, messages };
   if (useCompletionTokens) {
@@ -283,6 +310,11 @@ async function defaultOpenAICaller(
     const rawTemp = provider.temperature;
     const parsedTemp = rawTemp !== "" && rawTemp != null ? Number(rawTemp) : 0.1;
     body.temperature = Number.isFinite(parsedTemp) ? parsedTemp : 0.1;
+  }
+  if (depth === "off") {
+    body.reasoning_effort = "none";
+  } else if (depth !== "auto") {
+    body.reasoning_effort = depth;
   }
 
   const timeoutMs = safeTimeoutMs(provider.timeout_sec, 60);
@@ -405,17 +437,28 @@ class SmartRouter {
     return out;
   }
 
-  async _callWithCompatRetries(provider, key, messages, initialMaxOut, signal) {
+  async _callWithCompatRetries(
+    provider,
+    key,
+    messages,
+    initialMaxOut,
+    signal,
+    thinkingDepth = "auto",
+  ) {
     let maxOut = initialMaxOut;
     let useCompletionTokens = isReasoningModel(provider.model_name);
     let omitTemperature = useCompletionTokens;
+    let depth = normalizeThinkingDepth(thinkingDepth);
+    let omitReasoning = depth === "auto";
     let resp = await this.caller(provider, key, messages, maxOut, signal, {
       useCompletionTokens,
       omitTemperature,
+      thinkingDepth: depth,
+      omitReasoning,
     });
     signal?.throwIfAborted();
 
-    for (let attempt = 0; attempt < 4 && (resp.status === 400 || resp.status === 422); attempt++) {
+    for (let attempt = 0; attempt < 5 && (resp.status === 400 || resp.status === 422); attempt++) {
       let changed = false;
       if (!useCompletionTokens && shouldSwitchToMaxCompletionTokens(resp.error)) {
         useCompletionTokens = true;
@@ -423,6 +466,13 @@ class SmartRouter {
         changed = true;
       } else if (!omitTemperature && shouldDropTemperature(resp.error)) {
         omitTemperature = true;
+        changed = true;
+      } else if (!omitReasoning && shouldDropReasoning(resp.error)) {
+        if (depth === "max" || depth === "xhigh") {
+          depth = "high";
+        } else {
+          omitReasoning = true;
+        }
         changed = true;
       } else {
         const retryCap = suggestedMaxTokensFromError(resp.error, maxOut);
@@ -435,10 +485,12 @@ class SmartRouter {
       resp = await this.caller(provider, key, messages, maxOut, signal, {
         useCompletionTokens,
         omitTemperature,
+        thinkingDepth: depth,
+        omitReasoning,
       });
       signal?.throwIfAborted();
     }
-    return { resp, maxOut };
+    return { resp, maxOut, thinkingDepthUsed: omitReasoning ? "auto" : depth };
   }
 
   async routeChat({
@@ -446,12 +498,14 @@ class SmartRouter {
     command = "",
     screenHint = "",
     requestedTier = "Auto",
+    thinkingDepth = "auto",
     signal,
   }) {
     const targetTier =
       requestedTier === "Auto" || !TIERS.includes(requestedTier)
         ? classifyComplexity(command, screenHint)
         : requestedTier;
+    const requestedDepth = normalizeThinkingDepth(thinkingDepth);
     let backoffIdx = 0;
 
     for (;;) {
@@ -476,6 +530,7 @@ class SmartRouter {
         this.onStatus({
           state: "calling",
           tier: targetTier,
+          thinkingDepth: requestedDepth,
           provider: provider.provider_name || pid,
           model: provider.model_name,
           detectedMaxOutput: detected,
@@ -483,12 +538,17 @@ class SmartRouter {
           backoffSec: 0,
         });
 
-        const { resp, maxOut: usedMaxOut } = await this._callWithCompatRetries(
+        const {
+          resp,
+          maxOut: usedMaxOut,
+          thinkingDepthUsed,
+        } = await this._callWithCompatRetries(
           provider,
           key,
           messages,
           maxOut,
           signal,
+          requestedDepth,
         );
         maxOut = usedMaxOut;
 
@@ -498,6 +558,7 @@ class SmartRouter {
           this.onStatus({
             state: "ok",
             tier: targetTier,
+            thinkingDepth: thinkingDepthUsed,
             provider: provider.provider_name || pid,
             model: provider.model_name,
             detectedMaxOutput: detected,
@@ -510,6 +571,7 @@ class SmartRouter {
             providerName: provider.provider_name || pid,
             modelName: provider.model_name,
             tierUsed: targetTier,
+            thinkingDepthUsed,
             detectedMaxOutputTokens: detected,
             maxOutputTokensUsed: maxOut,
             latencyMs: resp.latencyMs,
@@ -625,6 +687,7 @@ class SmartRouter {
 module.exports = {
   TIERS,
   SELECTOR_TIERS,
+  THINKING_LEVELS,
   RETRY_DELAYS,
   PROVIDER_PRESETS,
   STT_DEFAULT_PRESET,
@@ -633,6 +696,8 @@ module.exports = {
   isLocalUrl,
   safeTimeoutMs,
   isReasoningModel,
+  normalizeThinkingDepth,
+  shouldDropReasoning,
   classifyComplexity,
   shouldSkipModelForLocalUI,
   detectMaxOutputTokens,

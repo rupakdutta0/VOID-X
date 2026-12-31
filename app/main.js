@@ -975,6 +975,7 @@ function voidxFullState() {
   return {
     version: voidxPrompts.APP_VERSION,
     selectedTier: voidxConfig.data.selectedTier,
+    thinkingDepth: voidxConfig.data.thinkingDepth || "auto",
     webSearchEnabled: Boolean(voidxConfig.data.webSearchEnabled),
     vlProviders: voidxConfig.data.vlProviders,
     sttProviders: voidxConfig.data.sttProviders,
@@ -1003,6 +1004,9 @@ function voidxFullState() {
 function registerVoidXIpc() {
   ipcMain.handle("voidx:state", () => voidxFullState());
   ipcMain.handle("voidx:setTier", (_, tier) => voidxConfig.setSelectedTier(tier));
+  ipcMain.handle("voidx:setThinkingDepth", (_, depth) =>
+    voidxConfig.setThinkingDepth(depth),
+  );
   ipcMain.handle("voidx:run", (_, command, opts = {}) =>
     voidxAgent.run(command, { reviewMode: reviewMode(), ...(opts || {}) }),
   );

@@ -1,6 +1,6 @@
-// VOID-X v6.0.2 — Immutable Defaults & Layer 1 Prefix
+// VOID-X v6.0.3 — Immutable Defaults & Layer 1 Prefix
 
-const APP_VERSION = "6.0.2";
+const APP_VERSION = "6.0.3";
 const MAX_MASTER_PROMPT_CHARS = 24000;
 
 const ALLOWED_VOIDX_ACTIONS = Object.freeze([

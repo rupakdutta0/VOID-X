@@ -466,6 +466,7 @@ class VoidXAgent {
           command: goal,
           screenHint: shot?.windowTitle || "",
           requestedTier: this.configStore?.data?.selectedTier || "Auto",
+          thinkingDepth: this.configStore?.data?.thinkingDepth || "auto",
           signal,
         });
         signal.throwIfAborted();

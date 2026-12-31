@@ -50,13 +50,13 @@ function makeTempDir(prefix = "voidx-v6-test-") {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
-test("PDF Section 2: v6.0.2 version, MIT license preservation, no auto-update & no dead stubs", () => {
-  assert.equal(APP_VERSION, "6.0.2");
+test("PDF Section 2: v6.0.3 version, MIT license preservation, no auto-update & no dead stubs", () => {
+  assert.equal(APP_VERSION, "6.0.3");
   assert.ok(MAX_MASTER_PROMPT_CHARS >= 12000);
   assert.equal(ALLOWED_VOIDX_ACTIONS.length, 19);
 
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
-  assert.equal(pkg.version, "6.0.2");
+  assert.equal(pkg.version, "6.0.3");
   assert.equal(pkg.productName, "VOID-X");
   assert.equal(pkg.build.publish, undefined);
 
@@ -68,7 +68,7 @@ test("PDF Section 2: v6.0.2 version, MIT license preservation, no auto-update & 
   const notices = fs.readFileSync(path.join(ROOT, "THIRD_PARTY_NOTICES.md"), "utf8");
   assert.ok(notices.includes("MIT License"));
   assert.ok(notices.includes("84ee4f2"));
-  assert.ok(notices.includes("6.0.2"));
+  assert.ok(notices.includes("6.0.3"));
 
   const mainSrc = fs.readFileSync(path.join(ROOT, "app", "main.js"), "utf8");
   assert.ok(!mainSrc.includes("void voidxRouter;"), "No dead void stubs allowed in v6.0.0");
