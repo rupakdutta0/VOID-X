@@ -29,7 +29,7 @@
   const STT_PRESETS = ["Groq", "Mistral", "OpenAI-compatible", "Localhost Whisper"];
 
   let state = {
-    version: "6.0.3",
+    version: "6.0.4",
     selectedTier: "Auto",
     thinkingDepth: "auto",
     webSearchEnabled: false,
@@ -126,7 +126,10 @@
     }
     const bar = byId("bar");
     if (bar && window.sky?.send) {
-      const w = !panelEl.hidden || !modalEl.hidden ? 500 : 480;
+      const w =
+        !panelEl.hidden || !modalEl.hidden || (thinkPopEl && !thinkPopEl.hidden)
+          ? 520
+          : 480;
       bar.style.width = w + "px";
       window.sky.send("resize", w, Math.max(66, bar.offsetHeight + 4));
     }
@@ -404,7 +407,11 @@
       if (!dragging) return;
       dragging = false;
       sliderEl.classList.remove("dragging");
-      const finalIdx = indexFromClientX(ev.clientX);
+      try {
+        if (ev?.pointerId != null) sliderEl.releasePointerCapture?.(ev.pointerId);
+      } catch {}
+      const finalIdx =
+        ev && Number.isFinite(ev.clientX) ? indexFromClientX(ev.clientX) : lastPreviewIdx;
       const finalLevel = applyPreview(finalIdx);
       commitThinkingDepth(finalLevel);
     };
@@ -1631,7 +1638,8 @@
           el("button", {
             type: "button",
             class: "vx-btn pri",
-            onclick: () => {
+            onclick: (ev) => {
+              if (!ev || !ev.isTrusted) return;
               approvalEl.hidden = true;
               vx.invoke("voidx:approvalReply", { id, approved: true });
               requestResize();

@@ -14,6 +14,20 @@ const LOCAL_OPEN_MAP = {
   videos: "File Explorer",
 };
 
+const NETWORK_OR_DEVICE_PATH_RE = /^[\\/]{2}/;
+const UNSAFE_OPEN_EXT_RE =
+  /\.(?:exe|bat|cmd|ps1|lnk|msi|msp|com|scr|pif|vbs|vbe|js|jse|wsf|wsh|hta|cpl|msc|reg|url|appref-ms)[. ]*$/i;
+
+// Blocks UNC/device paths (prevents Windows NTLM credential leaks) and executable/script files
+// (inspired by walidboulanouar/freefall open_links.py).
+function isUnsafeOpenTarget(rawTarget) {
+  const target = String(rawTarget || "").trim();
+  if (!target) return false;
+  if (NETWORK_OR_DEVICE_PATH_RE.test(target)) return true;
+  if (UNSAFE_OPEN_EXT_RE.test(target)) return true;
+  return false;
+}
+
 function clampCoord(val, fallback = 500) {
   const n = Number(val);
   if (!Number.isFinite(n)) return fallback;
@@ -119,6 +133,11 @@ function mapVoidXActionToOpenSky(action) {
     case "open": {
       const text = String(action.text ?? action.app ?? "").trim();
       if (!text) throw Error("open action requires app name.");
+      if (isUnsafeOpenTarget(text)) {
+        throw Error(
+          `Unsafe open target refused: '${text}' (network shares, device paths, and executable files are blocked).`,
+        );
+      }
       return { action: "open", text };
     }
 
@@ -134,6 +153,7 @@ function mapVoidXActionToOpenSky(action) {
 
 module.exports = {
   mapVoidXActionToOpenSky,
+  isUnsafeOpenTarget,
   clampCoord,
   mapScrollDy,
 };

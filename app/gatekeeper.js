@@ -123,6 +123,46 @@ function isVoidxWorkspacePath(command) {
   return !bad.some((token) => lower.includes(token));
 }
 
+// Multilingual OS session/power guard (inspired by walidboulanouar/freefall safety/system_items.py).
+// Always forces REQUIRE_APPROVAL even when reviewMode === "never".
+const SYSTEM_SESSION_HOTKEY_RE =
+  /^(?:(?:win|super|meta)\+l|ctrl\+alt\+(?:del|delete)|control\+cmd\+q|ctrl\+cmd\+q)$/i;
+const SYSTEM_SESSION_ITEM_RE =
+  /^(?:lock(?:\s+(?:the\s+)?(?:screen|computer|pc))?|sign\s*out|log\s*(?:out|off)|shut\s*down|power\s*off|restart(?:\s+(?:the\s+)?(?:computer|pc|windows|system))?|sleep|hibernate|force\s*quit|लॉग\s*आउट(?:\s*करें)?|साइन\s*आउट(?:\s*करें)?|स्क्रीन\s*लॉक(?:\s*करें)?|लॉक(?:\s*करें)?|बंद\s*करें)$/iu;
+const SYSTEM_CONTEXT_RE =
+  /\b(?:start\s*menu|windows\s*shell|task\s*manager|session\s*menu|desktop|lock\s*screen|power\s*menu|explorer|shutdown\s*dialog|ctrl\+alt\+del|force\s*quit\s*window)\b/i;
+
+function detectSystemSessionAction(action) {
+  if (!action || typeof action !== "object") return null;
+  const act = String(action.action || "").trim();
+  if (act === "hotkey" || act === "press") {
+    const chord = String(action.keys ?? action.hotkey ?? action.key ?? action.text ?? "")
+      .trim()
+      .replace(/\s+/g, "");
+    if (SYSTEM_SESSION_HOTKEY_RE.test(chord)) {
+      return `OS session shortcut '${chord}'`;
+    }
+  }
+  if (["click", "uia_click"].includes(act)) {
+    const title = String(action.label || action.target || action.text || "")
+      .trim()
+      .replace(/[.…"'`]+$/g, "")
+      .trim();
+    const ctx = String(action.intent || action.context || action.window || "");
+    if (
+      title &&
+      SYSTEM_SESSION_ITEM_RE.test(title) &&
+      (SYSTEM_CONTEXT_RE.test(ctx) ||
+        /\b(?:lock\s+screen|sign\s*out|log\s*(?:out|off)|shut\s*down|hibernate|force\s*quit)\b/i.test(
+          title,
+        ))
+    ) {
+      return `OS session control '${title}'`;
+    }
+  }
+  return null;
+}
+
 /**
  * Hard-coded Layer 3 Action Gatekeeper.
  * Returns { status: "ALLOW" | "BLOCK" | "REQUIRE_APPROVAL", reason: string }.
@@ -259,6 +299,14 @@ function evaluateAction(
     };
   }
 
+  const systemSessionHit = detectSystemSessionAction(action);
+  if (systemSessionHit) {
+    return {
+      status: "REQUIRE_APPROVAL",
+      reason: `Approval required for ${systemSessionHit}.`,
+    };
+  }
+
   return {
     status: "ALLOW",
     reason: `Allowed by Gatekeeper (reviewMode=${reviewMode}).`,
@@ -269,6 +317,7 @@ module.exports = {
   stripHiddenInstructions,
   wrapUntrustedData,
   isSensitiveWindow,
+  detectSystemSessionAction,
   evaluateAction,
   SENSITIVE_WINDOW_KEYWORDS,
 };

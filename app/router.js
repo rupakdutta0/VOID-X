@@ -268,8 +268,22 @@ function shouldDropReasoning(errorText) {
   const text = String(errorText || "");
   return (
     /(reasoning_effort|reasoning|thinking)/i.test(text) &&
-    /(unsupported|not supported|unknown|unrecognized|invalid|extra|does not support)/i.test(text)
+    /(unsupported|not supported|unknown|unrecognized|invalid|extra|does not support|must be one of|allowed values|unexpected)/i.test(
+      text,
+    )
   );
+}
+
+function buildAuthHeaders(customHeaders, cleanKey) {
+  const headers = {};
+  if (customHeaders && typeof customHeaders === "object") {
+    for (const [k, v] of Object.entries(customHeaders)) {
+      if (cleanKey && k.toLowerCase() === "authorization") continue;
+      headers[k] = v;
+    }
+  }
+  if (cleanKey) headers.Authorization = `Bearer ${cleanKey}`;
+  return headers;
 }
 
 async function defaultOpenAICaller(
@@ -289,9 +303,8 @@ async function defaultOpenAICaller(
   const cleanKey = typeof apiKey === "string" ? apiKey.trim() : "";
   const headers = {
     "Content-Type": "application/json",
-    ...(provider.custom_headers || {}),
+    ...buildAuthHeaders(provider.custom_headers, cleanKey),
   };
-  if (cleanKey) headers.Authorization = `Bearer ${cleanKey}`;
 
   const useCompletionTokens =
     options.useCompletionTokens ?? isReasoningModel(model);
@@ -615,10 +628,9 @@ class SmartRouter {
     const rawBaseUrl = String(provider?.base_url || "").trim();
     if (!rawBaseUrl) throw Error("Base URL is empty.");
     const url = buildEndpointUrl(rawBaseUrl, "models");
-    const headers = { ...(provider.custom_headers || {}) };
     const rawKey = apiKey || (provider.api_key_ref ? this.getSecret(provider.api_key_ref) : null);
     const key = typeof rawKey === "string" ? rawKey.trim() : "";
-    if (key) headers.Authorization = `Bearer ${key}`;
+    const headers = buildAuthHeaders(provider.custom_headers, key);
     let resp;
     try {
       resp = await fetch(url, {

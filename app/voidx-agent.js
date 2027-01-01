@@ -21,6 +21,8 @@ const {
 } = require("./memory");
 const { compileWorkflow } = require("./voidx-workflows");
 const { performWebSearch } = require("./web-search");
+const { FrameChangeGate } = require("./screen-gate");
+const { parseTaskList, runSequentialTasks } = require("./task-queue");
 
 function parseActionJson(rawText) {
   const text = String(rawText || "").trim();
@@ -52,7 +54,16 @@ function parseActionJson(rawText) {
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
   if (start >= 0 && end > start) {
-    return tryParse(text.slice(start, end + 1));
+    const whole = tryParse(text.slice(start, end + 1));
+    if (whole) return whole;
+    // Recover when leading prose contains stray `{...}` before the final JSON action object.
+    let braceStart = text.lastIndexOf("{", end - 1);
+    while (braceStart >= 0) {
+      const candidate = tryParse(text.slice(braceStart, end + 1));
+      if (candidate) return candidate;
+      if (braceStart === 0) break;
+      braceStart = text.lastIndexOf("{", braceStart - 1);
+    }
   }
   return null;
 }
@@ -116,6 +127,7 @@ class VoidXAgent {
     this.recentSteps = [];
     this.recentErrors = [];
     this.smartWaitCount = 0;
+    this.frameGate = new FrameChangeGate();
     this.lastStatus = {
       orbState: "idle",
       tier: configStore?.data?.selectedTier || "Auto",
@@ -367,6 +379,7 @@ class VoidXAgent {
     this.lastBrowsingDetails = "";
     this.lastBrowsingSource = "";
     this.currentSources = [];
+    this.frameGate?.reset?.();
 
     // Crash recovery ONLY when user explicitly supplies temp file name.
     let longTask = false;
@@ -398,7 +411,18 @@ class VoidXAgent {
     try {
       // Fast local UI bypass (skips VL model call completely for simple local commands!)
       if (shouldSkipModelForLocalUI(goal)) {
-        const quick = await this.desktopAct({ action: "uia_click", target: goal, localFastPath: true }, { signal });
+        const fastAction = { action: "uia_click", target: goal, localFastPath: true };
+        const fastDecision = evaluateAction(fastAction, {
+          origin: "user",
+          allowedDomains: this.configStore?.data?.allowedDomains || [],
+          reviewMode,
+        });
+        if (fastDecision.status === "BLOCK") {
+          this.audit?.log("ACTION_BLOCKED", { action: fastAction.action, reason: fastDecision.reason });
+          this._emit({ orbState: "idle", message: fastDecision.reason, sources: [] });
+          return { ok: false, status: "blocked", message: fastDecision.reason, localFastPath: true };
+        }
+        const quick = await this.desktopAct(fastAction, { signal, skipVoidxGate: true });
         this._emit({ orbState: "idle", message: quick.message || "Done (local UIA)", sources: [] });
         return { ok: quick.ok, status: quick.ok ? "done" : "error", message: quick.message, localFastPath: true };
       }
@@ -439,6 +463,9 @@ class VoidXAgent {
         // Capture RAM-only screenshot (<=1280px) + UIA controls summary — pause on banking/password manager!
         const shot = await this.captureScreen();
         signal.throwIfAborted();
+        if (shot?.dataUrl && this.frameGate) {
+          this.frameGate.check(shot.dataUrl);
+        }
         if (isSensitiveWindow(shot?.windowTitle) || isSensitiveWindow(shot?.windowUrl)) {
           this.audit?.log("SENSITIVE_WINDOW_PAUSED", { window: shot?.windowTitle || shot?.windowUrl });
           const msg = "Paused: banking or password-manager window detected. Screen capture auto-paused for security.";
@@ -484,7 +511,12 @@ class VoidXAgent {
         const action = parseActionJson(routed.content);
         if (!action) {
           finalMessage = String(routed.content || "Done").trim();
-          this._emit({ orbState: "speaking", message: finalMessage.slice(0, 140) });
+          this._emit({
+            orbState: "speaking",
+            message: finalMessage.slice(0, 140),
+            replyText: finalMessage,
+            sources: [...this.currentSources],
+          });
           break;
         }
 
@@ -543,6 +575,16 @@ class VoidXAgent {
         } catch {}
       }
 
+      if (signal.aborted) {
+        return {
+          ok: false,
+          status: "aborted",
+          message: String(signal.reason?.message || "Aborted"),
+          rounds: round,
+          sources: [...this.currentSources],
+        };
+      }
+
       this._emit({
         orbState: "idle",
         backoffSec: 0,
@@ -572,6 +614,28 @@ class VoidXAgent {
       if (this.abortController === ac) this.abortController = null;
       this.running = false;
     }
+  }
+
+  // Strictly additive sequential multi-task runner (inspired by freefall/tasks/queue.py).
+  async runTaskList(rawInput, opts = {}) {
+    const parsed = parseTaskList(rawInput);
+    if (!parsed.isList) {
+      return this.run(rawInput, opts);
+    }
+    if (!parsed.tasks.length) {
+      const msg = `All ${parsed.completedSkipped} checklist item(s) already completed.`;
+      this._emit({ orbState: "idle", message: msg, replyText: msg, sources: [] });
+      return { ok: true, status: "done", message: msg, total: 0, completed: 0, completedSkipped: parsed.completedSkipped };
+    }
+    const seq = await runSequentialTasks(
+      parsed.tasks,
+      (task, i, total) => {
+        this._emit({ message: `Task ${i + 1}/${total}: ${task.slice(0, 60)}` });
+        return this.run(task, opts);
+      },
+      { keepGoing: parsed.keepGoing },
+    );
+    return { ...seq, completedSkipped: parsed.completedSkipped };
   }
 }
 

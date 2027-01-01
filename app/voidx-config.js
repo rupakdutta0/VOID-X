@@ -4,6 +4,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const {
+  APP_VERSION,
   MAX_MASTER_PROMPT_CHARS,
   FACTORY_DEFAULT_MASTER_PROMPT,
   FACTORY_DEFAULT_STT_HINT,
@@ -25,7 +26,7 @@ function makeId(prefix = "prov") {
 
 function defaultConfig() {
   return {
-    version: "6.0.3",
+    version: APP_VERSION,
     selectedTier: "Auto",
     thinkingDepth: "auto",
     webSearchEnabled: false,
@@ -153,7 +154,7 @@ class VoidXConfigStore {
     fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
     const sanitized = {
       ...this.data,
-      version: "6.0.3",
+      version: APP_VERSION,
       thinkingDepth: normalizeThinkingDepth(this.data.thinkingDepth),
       vlProviders: this.data.vlProviders.map((p) => stripForbiddenSecrets(p)),
       sttProviders: this.data.sttProviders.map((p) => stripForbiddenSecrets(p)),

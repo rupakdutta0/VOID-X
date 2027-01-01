@@ -17,6 +17,9 @@ const RELAUNCH_EVERY_N_TASKS = 5;
 function validateBrowserUrl(rawUrl) {
   const text = String(rawUrl || "").trim();
   if (!text || text.length > 4096) throw Error("Invalid URL length.");
+  if (/^[\\/]{2}/.test(text)) {
+    throw Error("Network share or device paths are disallowed.");
+  }
   if (/[\s\\\x00-\x1f]/.test(text)) throw Error("URL contains disallowed characters.");
   const lower = text.toLowerCase();
   if (/^(?:javascript|data|file|vbscript|about|chrome|edge):/.test(lower)) {

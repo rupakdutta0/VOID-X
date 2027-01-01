@@ -1,0 +1,205 @@
+name: Build VOID-X v6.0.4 Windows ZIP
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ v6-opensky-fork ]
+
+permissions:
+  contents: write
+
+jobs:
+  build-voidx-v604:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout v6-opensky-fork (v6.0.4)
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install dependencies (npm ci + playwright)
+        shell: pwsh
+        run: |
+          npm ci --ignore-scripts
+          npm install --no-save playwright
+
+      - name: Build C# Windows UIA helper (NO bundled Whisper/llama weights)
+        shell: pwsh
+        run: node scripts/windows-helper.js
+
+      - name: Install Playwright Chromium & drop duplicate headless_shell
+        shell: pwsh
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}\build\ms-playwright
+        run: |
+          npx playwright install chromium
+          Get-ChildItem "build\ms-playwright" -Directory -Filter "chromium_headless_shell*" -ErrorAction SilentlyContinue | ForEach-Object {
+            Write-Host "Removing duplicate binary folder: $($_.Name)"
+            Remove-Item -Recurse -Force $_.FullName
+          }
+
+      - name: Run 4 full VOID-X v6.0.4 test passes
+        shell: pwsh
+        run: |
+          for ($i = 1; $i -le 4; $i++) {
+            Write-Host "=== Windows Test Pass $i/4 ==="
+            node --test test/voidx-v5.test.js test/voidx-v6.test.js test/bar-bounds.test.js test/thinking-depth.test.js test/freefall-v604.test.js
+            if ($LASTEXITCODE -ne 0) { throw "Test pass $i failed" }
+          }
+
+      - name: Package VOID-X.exe unpacked folder (electron-builder --dir)
+        shell: pwsh
+        run: |
+          npx electron-builder --dir --win --x64 --publish never
+          if (Test-Path "dist\win-unpacked\resources\ms-playwright") { Remove-Item -Recurse -Force "dist\win-unpacked\resources\ms-playwright" }
+          Copy-Item "build\ms-playwright" "dist\win-unpacked\resources\ms-playwright" -Recurse -Force
+          New-Item -ItemType Directory -Force "dist\win-unpacked\resources\node_modules" | Out-Null
+          Copy-Item "node_modules\playwright" "dist\win-unpacked\resources\node_modules\playwright" -Recurse -Force
+          Copy-Item "node_modules\playwright-core" "dist\win-unpacked\resources\node_modules\playwright-core" -Recurse -Force
+          if (Test-Path "dist\VOID-X") { Remove-Item -Recurse -Force "dist\VOID-X" }
+          Rename-Item "dist\win-unpacked" "VOID-X"
+
+      - name: Verify unpacked VOID-X folder, smoke-launch EXE, and measure exact sizes
+        id: sizes
+        shell: pwsh
+        run: |
+          $exe = Get-Item "dist\VOID-X\VOID-X.exe"
+          $pw = Get-ChildItem "dist\VOID-X\resources\ms-playwright" -Recurse -File | Measure-Object -Property Length -Sum
+          $total = Get-ChildItem "dist\VOID-X" -Recurse -File | Measure-Object -Property Length -Sum
+          $ctrl = Test-Path "dist\VOID-X\resources\controls\opensky-controls.exe"
+          $lic = Test-Path "dist\VOID-X\resources\LICENSE"
+          $notices = Test-Path "dist\VOID-X\resources\THIRD_PARTY_NOTICES.md"
+
+          $exeMB = [math]::Round($exe.Length / 1MB, 2)
+          $pwMB = [math]::Round($pw.Sum / 1MB, 2)
+          $totalMB = [math]::Round($total.Sum / 1MB, 2)
+          $totalGB = [math]::Round($total.Sum / 1GB, 2)
+          Write-Host ("VOID-X.exe size: {0:N2} MB" -f $exeMB)
+          Write-Host ("ms-playwright\ size: {0:N2} MB" -f $pwMB)
+          Write-Host ("C# UIA helper present: $ctrl | LICENSE: $lic | THIRD_PARTY_NOTICES: $notices")
+          Write-Host ("Total UNZIPPED VOID-X\ size: {0:N2} MB ({1:N2} GB, {2} bytes)" -f $totalMB, $totalGB, $total.Sum)
+
+          if (-not $ctrl) { throw "Missing opensky-controls.exe" }
+          if (-not $lic) { throw "Missing LICENSE" }
+          if (-not $notices) { throw "Missing THIRD_PARTY_NOTICES.md" }
+
+          # Quick launch verification: confirm EXE starts cleanly and does not crash on boot
+          $proc = Start-Process -FilePath $exe.FullName -PassThru
+          Start-Sleep -Seconds 5
+          if ($proc.HasExited -and $proc.ExitCode -ne 0) {
+            throw "VOID-X.exe crashed on startup with exit code $($proc.ExitCode)"
+          }
+          if (-not $proc.HasExited) {
+            Write-Host "VOID-X.exe stayed alive cleanly for 5s (PID $($proc.Id)); stopping test instance."
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+          } else {
+            Write-Host "VOID-X.exe exited cleanly with code 0."
+          }
+
+          "exe_mb=$exeMB" >> $env:GITHUB_OUTPUT
+          "pw_mb=$pwMB" >> $env:GITHUB_OUTPUT
+          "unzipped_mb=$totalMB" >> $env:GITHUB_OUTPUT
+          "unzipped_gb=$totalGB" >> $env:GITHUB_OUTPUT
+          "unzipped_bytes=$($total.Sum)" >> $env:GITHUB_OUTPUT
+
+      - name: Create VOID-X-v6.0.4-win-x64.zip
+        id: zip
+        shell: pwsh
+        run: |
+          $zipName = "VOID-X-v6.0.4-win-x64.zip"
+          Set-Location dist
+          7z a -tzip -mx=7 "..\$zipName" VOID-X
+          Set-Location ..
+          $zip = Get-Item $zipName
+          $zipMB = [math]::Round($zip.Length / 1MB, 2)
+          $sha256 = (Get-FileHash -Algorithm SHA256 $zipName).Hash.ToLower()
+          Write-Host ("ZIP size ($zipName): {0:N2} MB ({1} bytes)" -f $zipMB, $zip.Length)
+          Write-Host ("SHA-256: $sha256")
+          7z t $zipName
+          if ($LASTEXITCODE -ne 0) { throw "ZIP integrity test failed" }
+          "zip_mb=$zipMB" >> $env:GITHUB_OUTPUT
+          "zip_bytes=$($zip.Length)" >> $env:GITHUB_OUTPUT
+          "sha256=$sha256" >> $env:GITHUB_OUTPUT
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VOID-X-v6.0.4-win-x64
+          path: VOID-X-v6.0.4-win-x64.zip
+          retention-days: 30
+
+      - name: Publish GitHub Release v6.0.4 (keep all old releases!)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v6.0.4"
+          $zipName = "VOID-X-v6.0.4-win-x64.zip"
+          $zipMB = "${{ steps.zip.outputs.zip_mb }}"
+          $unzipMB = "${{ steps.sizes.outputs.unzipped_mb }}"
+          $unzipGB = "${{ steps.sizes.outputs.unzipped_gb }}"
+          $exeMB = "${{ steps.sizes.outputs.exe_mb }}"
+          $pwMB = "${{ steps.sizes.outputs.pw_mb }}"
+          $sha256 = "${{ steps.zip.outputs.sha256 }}"
+          $notes = @"
+          ## Easy 1-Click Windows ZIP Download (``v6.0.4`` — Freefall-Inspired Hardening, Task Queue, Frame Gate & Bug Fixes)
+
+          **Click ``$zipName`` under ``Assets`` below to download directly!**
+
+          | Metric | Exact Size |
+          | --- | --- |
+          | **Download ZIP (``$zipName``)** | **$zipMB MB** |
+          | **Unzipped Folder (``VOID-X\``)** | **$unzipMB MB ($unzipGB GB)** |
+          | **``VOID-X.exe``** | **$exeMB MB** |
+          | **Packaged ``ms-playwright\`` (Chromium)** | **$pwMB MB** |
+          | **SHA-256** | ``$sha256`` |
+
+          ### Adopted from ``walidboulanouar/freefall`` (100% Additive & Backward-Compatible)
+          - **Linear-time secret & credential redaction** (``app/audit.js``) — scrubs ``scheme://user:pass@host`` URL userinfo (preserving ``@handles`` in paths), ``?api_key=``/``?token=`` query secrets, extended ``Authorization`` schemes (``ApiKey``, ``Token``, ``Basic``, ``OAuth``, ``Digest``, ``HMAC``, ``AWS4-HMAC-SHA256``), Anthropic/AWS/Google OAuth token shapes, and enforces a ``64 KB`` scan cap to prevent slow error-body regex stalls
+          - **Multilingual OS Session Item Guard** (``app/gatekeeper.js``) — forces ``REQUIRE_APPROVAL`` (even when ``reviewMode === "never"``) for OS session shortcuts (``Win+L``, ``Ctrl+Alt+Del``) and session menu controls (Lock Screen, Sign Out, Log Out, Shut Down, Restart, Sleep, Hibernate, Force Quit, plus Hindi labels) without blocking harmless app-internal buttons
+          - **UNC / Device Path & Executable Open Guard** (``app/voidx-action-map.js``, ``app/browser-engine.js``) — blocks ``\\server\share``, ``//server/share``, device paths, and executable/script extensions (``.exe``, ``.bat``, ``.cmd``, ``.ps1``, ``.lnk``, ``.msi``, etc., including trailing-dot forms)
+          - **Pure-JS Frame Change Gate** (``app/screen-gate.js``) — skips identical frames and tiny text-caret blinks while enforcing a heartbeat interval so the agent never acts on stale frames
+          - **Strict Multi-Task Queue & Markdown Checklist Runner** (``app/task-queue.js``, ``VoidXAgent.runTaskList``) — runs numbered/bulleted lists and ``- [ ]`` checklists sequentially (skipping ``- [x]`` completed items), supports ``keep going if one fails``, and always stops immediately on abort, denied approval, sensitive window pause, or ``ask_user``
+
+          ### Bugs Caught & Fixed in ``v6.0.4``
+          - **Synthetic-click approval guard** (``app/voidx-ui.js``) — Approve button now requires ``ev.isTrusted`` so no script or synthetic click can auto-approve sensitive actions
+          - **Abort safety & plain-text reply sources** (``app/voidx-agent.js``) — prevented emergency-stopped tasks from emitting ``Done``, ensured plain-text replies emit ``replyText`` & ``sources``, and gated ``localFastPath`` commands through ``evaluateAction``
+          - **Leading prose braces JSON recovery** (``app/voidx-agent.js``) — ``parseActionJson`` now recovers the trailing valid action JSON even when model prose contains stray ``{...}``
+          - **Duplicate case-insensitive ``Authorization`` header fix** (``app/router.js``) & broadened ``shouldDropReasoning`` error matching (``must be one of``, ``allowed values``, ``unexpected``)
+          - **Workflow prototype-pollution guard** (``app/voidx-workflows.js``) — skips ``__proto__``, ``constructor``, and ``prototype`` keys in ``bindDeep``
+          - **TempScratchpad path containment & symlink check** (``app/memory.js``) — mirrors ``ImpVault`` safety using ``path.relative`` and ``lstatSync``
+          - **Slider pointer capture & bar width polish** (``app/voidx-ui.js``) — safely releases pointer capture on drag end and uses ``520px`` resize width when the Thinking Depth popover is open
+          - **Single-source config version** (``app/voidx-config.js``) — reads ``APP_VERSION`` dynamically from ``app/prompts-defaults.js``
+
+          ### All Previous Versions Kept Intact (Nothing Deleted!)
+          - ``v6.0.3`` · ``v6.0.2`` · ``v6.0.1`` · ``v6.0.0`` · ``v5.0.1`` · ``v5.0.0`` · ``v4.0.1`` · ``v4.0.0`` · ``v3.3.1``
+
+          ### Quick Start (Windows 10/11 x64)
+          1. Download **``$zipName``** under **Assets** below
+          2. Right-click -> **Extract All**
+          3. Open extracted **``VOID-X\``** folder and double-click **``VOID-X.exe``** *(unsigned EXE may show SmartScreen -> More info -> Run anyway)*
+          4. All existing features (Thinking Depth bulb slider, ``🌐`` Web Search toggle, ``🖥`` Live Browser View, 5-Tier Smart Router, optional STT pool, DPAPI vault, banking auto-pause) work exactly as before!
+
+          <sub>MIT License — see ``LICENSE`` / ``THIRD_PARTY_NOTICES.md``.</sub>
+          "@
+          $notes = ($notes -split "`n" | ForEach-Object { $_.TrimStart() }) -join "`n"
+          $exists = $false
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) { $exists = $true }
+          if (-not $exists) {
+            gh release create $tag $zipName `
+              --target v6-opensky-fork `
+              --title "VOID-X v6.0.4 (Freefall-Inspired Hardening, Task Queue, Frame Gate & Fixes)" `
+              --notes $notes `
+              --latest
+          } else {
+            gh release edit $tag `
+              --title "VOID-X v6.0.4 (Freefall-Inspired Hardening, Task Queue, Frame Gate & Fixes)" `
+              --notes $notes `
+              --latest
+            gh release upload $tag $zipName --clobber
+          }

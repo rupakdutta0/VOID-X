@@ -189,14 +189,17 @@ class TempScratchpad {
   // Startup cleanup strictly on voidx-temp (> 30 days). NEVER touches voidx-imp.
   cleanupExpired(maxAgeDays = 30, nowMs = Date.now()) {
     if (!fs.existsSync(this.baseDir)) return 0;
+    const root = path.resolve(this.baseDir);
     const cutoff = nowMs - maxAgeDays * 86400 * 1000;
     let removed = 0;
-    for (const entry of fs.readdirSync(this.baseDir)) {
+    for (const entry of fs.readdirSync(root)) {
       if (!entry.endsWith(".md")) continue;
-      const full = path.join(this.baseDir, entry);
+      const full = path.resolve(root, path.basename(entry));
+      const rel = path.relative(root, full);
+      if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) continue;
       try {
-        const stat = fs.statSync(full);
-        if (stat.mtimeMs < cutoff) {
+        const stat = fs.lstatSync(full);
+        if (stat.isFile() && !stat.isSymbolicLink() && stat.mtimeMs < cutoff) {
           fs.unlinkSync(full);
           removed++;
         }
@@ -210,6 +213,7 @@ class TempScratchpad {
   resolveCrashRecoveryByName(nameOrSlug) {
     const query = String(nameOrSlug || "").trim();
     if (!query) throw Error("Temp file name is required to resume after a crash.");
+    const root = path.resolve(this.baseDir);
     const candidates = this.listTempFiles();
     const low = query.toLowerCase();
     const exact = candidates.find(
@@ -220,8 +224,13 @@ class TempScratchpad {
     if (!partial) {
       throw Error(`No temp file found matching '${query}' in ${this.baseDir}.`);
     }
-    const recovered = TempScratchpad.loadCrashRecovery(partial.path);
-    this.filePath = partial.path;
+    const safePath = path.resolve(partial.path);
+    const rel = path.relative(root, safePath);
+    if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) {
+      throw Error("TempScratchpad access denied: path escapes voidx-temp directory.");
+    }
+    const recovered = TempScratchpad.loadCrashRecovery(safePath);
+    this.filePath = safePath;
     this.slug = recovered.slug;
     this.callCounter = 1;
     this.doing = recovered.doing ? [recovered.doing] : [];

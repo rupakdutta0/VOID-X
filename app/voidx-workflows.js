@@ -30,12 +30,15 @@ function bindStringStrict(template, params) {
   });
 }
 
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 function bindDeep(value, params) {
   if (typeof value === "string") return bindStringStrict(value, params);
   if (Array.isArray(value)) return value.map((item) => bindDeep(item, params));
   if (value && typeof value === "object") {
     const out = {};
     for (const [k, v] of Object.entries(value)) {
+      if (FORBIDDEN_KEYS.has(k)) continue;
       out[k] = bindDeep(v, params);
     }
     return out;
