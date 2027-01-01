@@ -75,6 +75,10 @@ const VOIDX_CALLS = [
   "voidx:workflowSave",
   "voidx:workflowDelete",
   "voidx:auditRecent",
+  "voidx:readiness",
+  "voidx:appNotesList",
+  "voidx:appNotesSave",
+  "voidx:appNotesRemove",
   "voidx:approvalReply",
 ];
 

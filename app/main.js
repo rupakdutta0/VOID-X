@@ -1096,6 +1096,23 @@ function registerVoidXIpc() {
       return [];
     }
   });
+  ipcMain.handle("voidx:readiness", () =>
+    runSystemDoctor({
+      version: voidxPrompts.APP_VERSION,
+      secretVault: voidxSecretVault,
+      configStore: voidxConfig,
+      browser: voidxBrowser,
+      userDataDir: voidxUserData,
+      writeFile: true,
+    }),
+  );
+  ipcMain.handle("voidx:appNotesList", () => voidxAppNotes.list());
+  ipcMain.handle("voidx:appNotesSave", (_, { appName, note } = {}) =>
+    voidxAppNotes.save(appName, note),
+  );
+  ipcMain.handle("voidx:appNotesRemove", (_, { appName, index } = {}) =>
+    voidxAppNotes.remove(appName, index),
+  );
   ipcMain.handle("voidx:approvalReply", (_, { id, approved } = {}) => {
     const cb = voidxPendingApprovals.get(id);
     if (cb) cb(approved === true);

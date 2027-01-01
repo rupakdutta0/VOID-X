@@ -25,18 +25,25 @@ function scrubUrlCredentials(input) {
 const SECRET_PATTERNS = [
   [/\b(sk-ant|sk|gsk|nvapi|rk|pk|hf)_[A-Za-z0-9_-]{10,}\b/g, "$1_[REDACTED]"],
   [/\b(sk-ant|sk|xai)-[A-Za-z0-9_-]{12,}\b/g, "$1-[REDACTED]"],
+  [/\bgithub_pat_[A-Za-z0-9_]{16,}\b/g, "github_pat_[REDACTED]"],
   [/\bgh[pousr]_[A-Za-z0-9_]{12,}\b/g, "gh_[REDACTED]"],
   [/\bglpat-[A-Za-z0-9_-]{12,}\b/g, "glpat-[REDACTED]"],
+  [/\bGOCSPX-[A-Za-z0-9_-]{12,}\b/g, "GOCSPX-[REDACTED]"],
+  [/\b(AKIA|ASIA)[0-9A-Z]{16}\b/g, "$1[REDACTED]"],
+  [/\bnpm_[A-Za-z0-9]{16,}\b/g, "npm_[REDACTED]"],
+  [/\bpypi-[A-Za-z0-9_-]{16,}\b/g, "pypi-[REDACTED]"],
+  [/\bdckr_pat_[A-Za-z0-9_-]{12,}\b/g, "dckr_pat_[REDACTED]"],
+  [/\bvck_[A-Za-z0-9_-]{12,}\b/g, "vck_[REDACTED]"],
+  [/\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{8,}\b/g, "eyJ[REDACTED]"],
   [/\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, "xox-[REDACTED]"],
   [/\bAIza[A-Za-z0-9_-]{20,}\b/g, "AIza[REDACTED]"],
   [/\bya29\.[A-Za-z0-9._-]{16,}\b/g, "ya29.[REDACTED]"],
-  [/\bAKIA[0-9A-Z]{16}\b/g, "AKIA[REDACTED]"],
   [
     /((?:Bearer|Basic|Token|ApiKey|API-Key|OAuth|Digest|Negotiate|Hawk|HMAC|AWS4-HMAC-SHA256)\s+)[A-Za-z0-9._~+/-]+=*/gi,
     "$1[REDACTED]",
   ],
   [
-    /([?&](?:api[_\-]?key|access[_\-]?token|client[_\-]?secret|auth[_\-]?token|key|token)=)([^&\s"']+)/gi,
+    /([?&](?:api[_\-]?key|access[_\-]?token|client[_\-]?secret|auth[_\-]?token|sig|signature|x-amz-[a-z0-9-]+|x-goog-[a-z0-9-]+|key|token)=)([^&\s"']+)/gi,
     "$1[REDACTED]",
   ],
   [
@@ -63,6 +70,10 @@ function sanitizeSecrets(input, extraSecrets = []) {
   return out;
 }
 
+function redactErrorText(input, extraSecrets = []) {
+  return sanitizeSecrets(input, extraSecrets).slice(0, 600);
+}
+
 class AuditLogger {
   constructor({ filePath, getSecrets = () => [] } = {}) {
     this.filePath = filePath || path.join(process.cwd(), "logs", "audit.jsonl");
@@ -86,4 +97,4 @@ class AuditLogger {
   }
 }
 
-module.exports = { AuditLogger, sanitizeSecrets };
+module.exports = { AuditLogger, sanitizeSecrets, redactErrorText };

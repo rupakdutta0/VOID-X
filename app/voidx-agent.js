@@ -600,16 +600,28 @@ class VoidXAgent {
         sources: [...this.currentSources],
       };
     } catch (err) {
-      const msg = String(err?.message || err);
+      const { redactErrorText } = require("./audit");
+      const { classifyProviderFailure } = require("./freefall-helpers");
+      const safeMsg = redactErrorText(String(err?.message || err));
       const isAbort = Boolean(signal.aborted);
-      if (!isAbort) this.audit?.log("AGENT_ERROR", { message: msg });
+      const failure = isAbort ? null : classifyProviderFailure(safeMsg, err?.status || err?.statusCode);
+      const displayMsg = failure
+        ? `${failure.userHint} (${safeMsg.slice(0, 140)})`
+        : safeMsg;
+      if (!isAbort) this.audit?.log("AGENT_ERROR", { category: failure?.category || "other", message: safeMsg });
       this._emit({
         orbState: "idle",
         backoffSec: 0,
-        message: msg.slice(0, 120),
-        replyText: isAbort ? "" : `Error: ${msg}`,
+        message: displayMsg.slice(0, 120),
+        replyText: isAbort ? "" : `Error [${failure.category}]: ${displayMsg}`,
       });
-      return { ok: false, status: isAbort ? "aborted" : "error", message: msg };
+      return {
+        ok: false,
+        status: isAbort ? "aborted" : "error",
+        category: failure?.category,
+        userHint: failure?.userHint,
+        message: displayMsg,
+      };
     } finally {
       if (this.abortController === ac) this.abortController = null;
       this.running = false;

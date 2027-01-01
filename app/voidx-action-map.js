@@ -44,19 +44,49 @@ function mapScrollDy(action) {
   return Math.max(-3000, Math.min(3000, Math.round(signed)));
 }
 
+const LOCAL_SHORTCUT_MAP = {
+  "scroll up": { action: "scroll", dy: -450 },
+  "scroll down": { action: "scroll", dy: 450 },
+  "next tab": { action: "press", text: "Ctrl+Tab" },
+  "previous tab": { action: "press", text: "Ctrl+Shift+Tab" },
+  "prev tab": { action: "press", text: "Ctrl+Shift+Tab" },
+  "new tab": { action: "press", text: "Ctrl+T" },
+  "close tab": { action: "press", text: "Ctrl+W" },
+  "zoom in": { action: "press", text: "Ctrl+=" },
+  "zoom out": { action: "press", text: "Ctrl+-" },
+  "go back": { action: "press", text: "Alt+Left" },
+  "go forward": { action: "press", text: "Alt+Right" },
+  reload: { action: "press", text: "Ctrl+R" },
+  refresh: { action: "press", text: "Ctrl+R" },
+  undo: { action: "press", text: "Ctrl+Z" },
+  find: { action: "press", text: "Ctrl+F" },
+};
+
+function stripPolitePrefix(raw) {
+  return String(raw || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^(?:(?:please|plz|kindly|could you|can you|would you)\s+)+/i, "")
+    .replace(/[.!?]+$/, "")
+    .trim();
+}
+
 function mapVoidXActionToOpenSky(action) {
   if (!action || typeof action !== "object") {
     throw Error("Invalid action object.");
   }
   const raw = String(action.action || "").trim();
 
-  // Fast local UI command phrases ("open notepad", "open calculator", etc.)
+  // Fast local UI command phrases ("open notepad", "please next tab", "scroll down", etc.)
   if (action.localFastPath && typeof action.target === "string") {
-    const low = action.target.trim().toLowerCase();
+    const low = stripPolitePrefix(action.target);
     for (const [key, appName] of Object.entries(LOCAL_OPEN_MAP)) {
       if (low === `open ${key}`) {
         return { action: "open", text: appName };
       }
+    }
+    if (Object.hasOwn(LOCAL_SHORTCUT_MAP, low)) {
+      return { ...LOCAL_SHORTCUT_MAP[low] };
     }
   }
 
@@ -154,6 +184,8 @@ function mapVoidXActionToOpenSky(action) {
 module.exports = {
   mapVoidXActionToOpenSky,
   isUnsafeOpenTarget,
+  stripPolitePrefix,
+  LOCAL_SHORTCUT_MAP,
   clampCoord,
   mapScrollDy,
 };

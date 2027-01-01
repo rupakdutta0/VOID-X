@@ -20,15 +20,15 @@ const { TempScratchpad } = require("../app/memory");
 
 const ROOT = path.resolve(__dirname, "..");
 
-test("v6.0.4 version consistency across config, package.json, bar.html, and UI", () => {
-  assert.equal(APP_VERSION, "6.0.4");
-  assert.equal(defaultConfig().version, "6.0.4");
+test("v6.0.5 version consistency across config, package.json, bar.html, and UI", () => {
+  assert.equal(APP_VERSION, "6.0.5");
+  assert.equal(defaultConfig().version, "6.0.5");
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
-  assert.equal(pkg.version, "6.0.4");
+  assert.equal(pkg.version, "6.0.5");
   const barHtml = fs.readFileSync(path.join(ROOT, "app", "bar.html"), "utf8");
-  assert.ok(barHtml.includes("<title>VOID-X v6.0.4</title>"));
+  assert.ok(barHtml.includes("<title>VOID-X v6.0.5</title>"));
   const uiSrc = fs.readFileSync(path.join(ROOT, "app", "voidx-ui.js"), "utf8");
-  assert.ok(uiSrc.includes('version: "6.0.4"'));
+  assert.ok(uiSrc.includes('version: "6.0.5"'));
   assert.ok(uiSrc.includes("if (!ev || !ev.isTrusted) return;"));
 });
 
@@ -190,7 +190,7 @@ test("v6.0.4 audit bug fixes: parseActionJson stray braces, shouldDropReasoning,
     const cfg = new VoidXConfigStore({ filePath: path.join(dir, "cfg.json") });
     cfg.save();
     const raw = JSON.parse(fs.readFileSync(path.join(dir, "cfg.json"), "utf8"));
-    assert.equal(raw.version, "6.0.4");
+    assert.equal(raw.version, "6.0.5");
 
     // TempScratchpad containment & symlink safety
     const temp = new TempScratchpad(path.join(dir, "voidx-temp"));

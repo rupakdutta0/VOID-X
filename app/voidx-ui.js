@@ -29,7 +29,7 @@
   const STT_PRESETS = ["Groq", "Mistral", "OpenAI-compatible", "Localhost Whisper"];
 
   let state = {
-    version: "6.0.4",
+    version: "6.0.5",
     selectedTier: "Auto",
     thinkingDepth: "auto",
     webSearchEnabled: false,
@@ -1070,12 +1070,100 @@
     });
     const logBox = el("div", { class: "vx-log-box" }, "Click 'Load Logs' to inspect masked audit logs.");
 
+    const doctorBox = el("div", { class: "vx-log-box", hidden: true });
+    const appNameInput = el("input", { class: "vx-input", placeholder: "App name (e.g. Notepad, Chrome)" });
+    const appNoteInput = el("input", { class: "vx-input", placeholder: "Short hint for this app (no OTP/banking)" });
+    const appNotesBox = el("div", { class: "vx-sub", style: "margin-top:4px" }, "Click 'Load App Notes' to view saved hints.");
+
     return [
       el("div", { class: "vx-card" },
         el("strong", {}, "Hard-Coded 3-Layer Zero-Trust Security"),
         el("div", { class: "vx-sub" },
           `Layers: ${sec.zeroTrustLayers || 3} (NON-EDITABLE) · Banking Auto-Pause: ON · Auto-Update: ${sec.autoUpdateDisabled ? "HARD-OFF" : "ON"} · DPAPI Vault: ${sec.dpapiReady ? "READY" : "UNAVAILABLE"}`,
         ),
+        el("div", { class: "vx-row", style: "margin-top:6px" },
+          el("button", {
+            type: "button",
+            class: "vx-btn pri",
+            onclick: async () => {
+              try {
+                const report = await vx.invoke("voidx:readiness");
+                const lines = (report?.checks || []).map(
+                  (c) => `${c.ok ? "OK" : "WARN"} · ${c.label}: ${c.detail}`,
+                );
+                doctorBox.textContent = lines.length ? lines.join("\n") : JSON.stringify(report, null, 2);
+                doctorBox.hidden = false;
+                requestResize();
+              } catch (err) {
+                setToast(err.message || String(err), true);
+              }
+            },
+          }, "Run Doctor"),
+        ),
+        doctorBox,
+      ),
+      el("div", { class: "vx-card" },
+        el("div", { class: "vx-row" },
+          el("strong", {}, "Per-App Context Notes (max 10 apps, 5 notes/app)"),
+          el("button", {
+            type: "button",
+            class: "vx-btn",
+            onclick: async () => {
+              try {
+                const notesMap = await vx.invoke("voidx:appNotesList");
+                const entries = Object.entries(notesMap || {});
+                appNotesBox.textContent = entries.length
+                  ? entries.map(([app, list]) => `${app}: ${list.join(" | ")}`).join("\n")
+                  : "(no app notes saved yet)";
+              } catch (err) {
+                setToast(err.message || String(err), true);
+              }
+            },
+          }, "Load App Notes"),
+        ),
+        appNameInput,
+        appNoteInput,
+        el("div", { class: "vx-row", style: "margin-top:4px" },
+          el("button", {
+            type: "button",
+            class: "vx-btn pri",
+            onclick: async () => {
+              try {
+                const notesMap = await vx.invoke("voidx:appNotesSave", {
+                  appName: appNameInput.value,
+                  note: appNoteInput.value,
+                });
+                appNoteInput.value = "";
+                const entries = Object.entries(notesMap || {});
+                appNotesBox.textContent = entries.length
+                  ? entries.map(([app, list]) => `${app}: ${list.join(" | ")}`).join("\n")
+                  : "(empty)";
+                setToast("App note saved.");
+              } catch (err) {
+                setToast(err.message || String(err), true);
+              }
+            },
+          }, "Save App Note"),
+          el("button", {
+            type: "button",
+            class: "vx-btn bad",
+            onclick: async () => {
+              try {
+                const notesMap = await vx.invoke("voidx:appNotesRemove", {
+                  appName: appNameInput.value,
+                });
+                const entries = Object.entries(notesMap || {});
+                appNotesBox.textContent = entries.length
+                  ? entries.map(([app, list]) => `${app}: ${list.join(" | ")}`).join("\n")
+                  : "(no app notes saved yet)";
+                setToast("Removed app notes.");
+              } catch (err) {
+                setToast(err.message || String(err), true);
+              }
+            },
+          }, "Remove App"),
+        ),
+        appNotesBox,
       ),
       el("div", { class: "vx-card" },
         el("strong", {}, "Private Playwright Chromium Status"),
@@ -1659,6 +1747,21 @@
     );
     approvalEl.hidden = false;
     requestResize();
+  });
+
+  // Double-Esc Kill Switch (inspired by freefall): press Esc twice within 1000 ms to stop immediately.
+  let lastEscAt = 0;
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Escape") return;
+    const now = Date.now();
+    if (now - lastEscAt <= 1000) {
+      lastEscAt = 0;
+      stopSttRecording(false).catch(() => {});
+      vx.invoke("voidx:stop").catch(() => {});
+      updateStatusBar({ orbState: "idle", message: "Stopped (Double-Esc)" });
+    } else {
+      lastEscAt = now;
+    }
   });
 
   hookOrbState();

@@ -189,8 +189,13 @@ function classifyComplexity(command, screenHint = "") {
 }
 
 function shouldSkipModelForLocalUI(command) {
-  const c = String(command || "").trim().toLowerCase();
-  return /^(?:open\s+(?:desktop|downloads|documents|pictures|videos|calculator|notepad)|show\s+(?:the\s+)?numbers|hide\s+(?:the\s+)?numbers|click\s+number\s+\d+|label\s+.+)$/.test(
+  const c = String(command || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^(?:(?:please|plz|kindly|could you|can you|would you)\s+)+/i, "")
+    .replace(/[.!?]+$/, "")
+    .trim();
+  return /^(?:open\s+(?:desktop|downloads|documents|pictures|videos|calculator|notepad)|show\s+(?:the\s+)?numbers|hide\s+(?:the\s+)?numbers|click\s+number\s+\d+|label\s+.+|scroll\s+(?:up|down)|next\s+tab|prev(?:ious)?\s+tab|new\s+tab|close\s+tab|zoom\s+(?:in|out)|go\s+(?:back|forward)|reload|refresh|undo|find)$/.test(
     c,
   );
 }
