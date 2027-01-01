@@ -10,10 +10,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download VOID-X.exe from Releases (if not in repo root)
+      - name: Download and Extract VOID-X ZIP
+        shell: pwsh
         run: |
           if (!(Test-Path ".\VOID-X.exe")) {
-            gh release download --pattern "*VOID-X*.exe" --clobber
+            gh release download --pattern "*.zip" --clobber
+            Get-ChildItem -Filter "*.zip" | Expand-Archive -DestinationPath ".\voidx_app" -Force
           }
         env:
           GH_TOKEN: ${{ github.token }}
@@ -21,7 +23,8 @@ jobs:
       - name: Launch VOID-X.exe and capture screenshot
         shell: pwsh
         run: |
-          Start-Process ".\VOID-X.exe"
+          $exe = Get-ChildItem -Path . -Recurse -Filter "*VOID-X*.exe" | Select-Object -First 1
+          Start-Process $exe.FullName -WorkingDirectory $exe.DirectoryName
           Start-Sleep -Seconds 15
           Add-Type -AssemblyName System.Windows.Forms,System.Drawing
           $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
