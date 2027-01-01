@@ -1,0 +1,30 @@
+name: Live Windows Desktop (VOID-X)
+on: [workflow_dispatch]
+jobs:
+  live-windows:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get VOID-X
+        shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          if (!(Test-Path ".\VOID-X.exe")) {
+            gh release download --pattern "*.zip" --clobber
+            Get-ChildItem -Filter "*.zip" | Expand-Archive -DestinationPath ".\voidx_app" -Force
+          }
+      - name: RustDesk ID
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "[https://github.com/rustdesk/rustdesk/releases/download/1.3.7/rustdesk-1.3.7-x86_64.exe](https://github.com/rustdesk/rustdesk/releases/download/1.3.7/rustdesk-1.3.7-x86_64.exe)" -OutFile "rd.exe"
+          Start-Process ".\rd.exe" "--silent-install" -Wait; Start-Sleep 8
+          & "C:\Program Files\RustDesk\rustdesk.exe" --password "VoidXTest@123"; Start-Sleep 5
+          $id = & "C:\Program Files\RustDesk\rustdesk.exe" --get-id
+          Write-Host "RUSTDESK_ID=$id | PASS=VoidXTest@123"
+      - name: Run VOID-X
+        shell: pwsh
+        run: |
+          $e = Get-ChildItem -Recurse -Filter "*VOID-X*.exe" | Select -First 1
+          Start-Process $e.FullName -WorkingDirectory$e.DirectoryName
+          Start-Sleep 7200
