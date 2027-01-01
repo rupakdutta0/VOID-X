@@ -1,1 +1,38 @@
-github/workflows/test-voidx.yml
+name: Test VOID-X Windows
+
+on:
+  workflow_dispatch:
+
+jobs:
+  run-voidx:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download VOID-X.exe from Releases (if not in repo root)
+        run: |
+          if (!(Test-Path ".\VOID-X.exe")) {
+            gh release download --pattern "*VOID-X*.exe" --clobber
+          }
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Launch VOID-X.exe and capture screenshot
+        shell: pwsh
+        run: |
+          Start-Process ".\VOID-X.exe"
+          Start-Sleep -Seconds 15
+          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+          $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+          $graphics = [System.Drawing.Graphics]::FromImage($bmp)
+          $graphics.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+          $bmp.Save("voidx-screen.png")
+
+      - name: Upload screenshot artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: voidx-test-screenshot
+          path: voidx-screen.png
